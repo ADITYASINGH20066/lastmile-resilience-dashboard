@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: lastmile-resilience-dashboard
+    runtime: node
+    buildCommand: npm install && npm run build && npm install --prefix server --no-audit --no-fund && npm --prefix server run build
+    startCommand: npm --prefix server run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
