@@ -36,7 +36,7 @@ export async function ingestWrisCsv(filePath?: string): Promise<WrisIngestResult
   return new Promise<WrisIngestResult>((resolve) => {
     fs.createReadStream(targetPath)
       .pipe(csv())
-      .on('data', (data) => results.push(data))
+      .on('data', (data: WrisRow) => results.push(data))
       .on('end', async () => {
         let stationsProcessed = 0;
         let readingsProcessed = 0;
