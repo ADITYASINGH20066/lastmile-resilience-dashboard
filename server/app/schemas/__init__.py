@@ -2,6 +2,7 @@ from .common import (
     SensorReadingCreate,
     CommunityReportCreate,
     ApprovalCreate,
+    DecisionCreate,
     ReplayRequest,
 )
 

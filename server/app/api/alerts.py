@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import first_row, get_admin_client
-from app.schemas import ApprovalCreate
-from app.services.alert_service import approve_alert
+from app.schemas import ApprovalCreate, DecisionCreate
+from app.services.alert_service import approve_alert, close_alert, dismiss_alert
 from app.services.impact_engine import build_impact_assessment
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
@@ -79,3 +79,22 @@ async def approve(alert_id: UUID, payload: ApprovalCreate, user: dict = Depends(
         raise HTTPException(403, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def _decision(action, alert_id: UUID, user: dict, comments: str) -> dict:
+    try:
+        return action(alert_id, user, comments)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{alert_id}/dismiss")
+def dismiss(alert_id: UUID, payload: DecisionCreate, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    return _decision(dismiss_alert, alert_id, user, payload.comments)
+
+
+@router.post("/{alert_id}/close")
+def close(alert_id: UUID, payload: DecisionCreate, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    return _decision(close_alert, alert_id, user, payload.comments)

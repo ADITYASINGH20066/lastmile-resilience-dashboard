@@ -170,3 +170,63 @@ def test_waiting_alert_follows_rising_risk_only(client, login):
     higher = {"id": str(uuid4()), "total_score": 99.0}
     _create_pending_alert(event, station, higher, "P0")
     assert table("alerts") == [before]
+
+
+def test_dismissed_alert_reaches_nobody_and_returns_only_if_risk_rises(client, login):
+    control, citizen = login("control_room"), login("community_member")
+    alert = replay(client, control)["alert"]
+    url = f"/api/alerts/{alert['id']}/dismiss"
+    assert client.post(url, json={"comments": "Gauge fault"}, headers=citizen).status_code == 403
+    assert client.post(url, json={"comments": "  "}, headers=control).status_code == 422
+    assert client.post(url, json={"comments": "Gauge fault"}, headers=control).status_code == 200
+
+    assert table("alert_deliveries") == []
+    assert client.get("/api/alerts/active", headers=control).json()["items"] == []
+    assert client.post(url, json={"comments": "again"}, headers=control).status_code == 409
+    assert client.post(f"/api/alerts/{alert['id']}/approve", json={}, headers=control).status_code == 400
+
+    # The same evidence does not bring it back; stronger evidence does.
+    assert replay(client, control)["alert"] is None
+    event = table("events")[0]
+    station = {"station_code": "X", "station_name": "Nanglamoraghat", "river_name": "Desang"}
+    new = _create_pending_alert(event, station, {"id": str(uuid4()), "total_score": 90.0}, "P0")
+    assert new["id"] != alert["id"] and new["status"] == "pending_approval"
+
+    trail = client.get("/api/audit", headers=control).json()["items"]
+    assert any(item["title"].endswith("dismissed") and item["detail"] == "Gauge fault" for item in trail)
+
+
+def test_dismissal_expires(client, login):
+    control = login("control_room")
+    alert = replay(client, control)["alert"]
+    client.post(f"/api/alerts/{alert['id']}/dismiss", json={"comments": "Gauge fault"}, headers=control)
+    payload = table("alerts")[0]["cap_payload"]
+    get_admin_client().table("alerts").update(
+        {"cap_payload": {**payload, "dismissed_at": "2020-01-01T00:00:00+00:00"}}
+    ).eq("id", alert["id"]).execute()
+    assert replay(client, control)["alert"]["status"] == "pending_approval"
+
+
+def test_ending_a_warning_tells_the_village(client, login):
+    control = login("control_room")
+    citizen, village = login("community_member"), login("village_authority")
+    alert = replay(client, control)["alert"]
+    url = f"/api/alerts/{alert['id']}/close"
+    assert client.post(url, json={"comments": "Too early"}, headers=control).status_code == 409
+    client.post(f"/api/alerts/{alert['id']}/approve", json={}, headers=control)
+    assert client.post(url, json={"comments": "Too early"}, headers=village).status_code == 403
+    assert client.post(url, json={"comments": "Water receding"}, headers=control).status_code == 200
+
+    for path, headers in (("community-member", citizen), ("village-authority", village)):
+        seen = client.get(f"/api/{path}/summary", headers=headers).json()
+        assert seen["current_alert"] is None
+        assert seen["ended_warning"]["title"] == alert["title"]
+    # New danger starts a separate event and alert rather than being swallowed.
+    again = replay(client, control)["alert"]
+    assert again["id"] != alert["id"] and again["event_id"] != alert["event_id"]
+
+
+def test_deciding_on_a_missing_alert_is_404(client, login):
+    for action in ("dismiss", "close"):
+        response = client.post(f"/api/alerts/{uuid4()}/{action}", json={"comments": "x"}, headers=login("admin"))
+        assert response.status_code == 404

@@ -195,6 +195,9 @@ export default function CommunityMemberPage() {
               </>
             ) : (
               <>
+                {summary.ended_warning && (
+                  <div className="all-clear" role="status"><CheckCircle2 size={18} /><div><b>The warning has ended</b><span>{summary.ended_warning.title} ended {formatDateTime(summary.ended_warning.ended_at)}. Keep following local instructions before returning.</span></div></div>
+                )}
                 <span className="cm-safe-label">NO ACTIVE PUBLIC WARNING</span>
                 <h2>You are currently on monitoring status.</h2>
                 <p className="cm-warning-copy">No approved public warning is currently assigned to this village. Keep notifications enabled and continue following official local guidance.</p>

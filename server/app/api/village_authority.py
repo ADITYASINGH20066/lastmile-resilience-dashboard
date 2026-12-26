@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import assigned_village, require_roles
 from app.db.supabase import get_admin_client
+from app.services.alert_service import recently_ended_warning
 
 router = APIRouter(prefix="/village-authority", tags=["Village Authority"])
 ACTIVE_ALERT_STATUSES = ["pending_approval", "approved", "dispatching", "active"]
@@ -129,6 +130,7 @@ async def summary(
         "latest_reading": reading,
         "latest_evaluation": evaluation,
         "current_alert": alert,
+        "ended_warning": None if alert else recently_ended_warning(alert_ids),
         "alert_target": target,
         "impact": impact,
         "deliveries": deliveries,

@@ -80,6 +80,16 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest
 ```
 
+GitHub Actions runs these tests, the frontend build and the Docker build on every pull request.
+
+## How an alert behaves
+
+- It is raised when the risk score reaches 70, and rises with the risk until someone decides.
+- **Approve** sends it to the assessed villages. **Dismiss** needs a reason and sends nothing; the same risk
+  stays quiet for 6 hours, a higher score raises a new alert.
+- **End warning** needs a reason and tells the villages it is over. A later dangerous reading raises a new alert.
+- The control room refreshes every 15 seconds and shows waiting alerts for both rivers on every tab.
+
 ## What is simulated
 
 - SMS, calls, sirens, LoRa and push are recorded as simulated deliveries. No provider is connected.

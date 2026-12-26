@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -7,6 +8,8 @@ from app.db.supabase import first_row, get_admin_client
 
 
 ALERT_THRESHOLD = 70.0
+# After a person dismisses an alert, stay quiet this long unless the score rises.
+DISMISSAL_HOURS = 6
 
 
 def _safe_float(value: Any) -> float | None:
@@ -456,7 +459,27 @@ def _escalate_pending_alert(alert: dict, evaluation: dict, assessment: dict) -> 
     return updated[0] if updated else alert
 
 
-def _create_pending_alert(event: dict, station: dict, evaluation: dict, priority: str) -> dict:
+def _recently_dismissed(event_id: str, score: float) -> bool:
+    """True if someone already turned down an alert for this event at this risk."""
+    rows = (
+        get_admin_client()
+        .table("alerts")
+        .select("cap_payload")
+        .eq("event_id", event_id)
+        .eq("status", "dismissed")
+        .execute()
+        .data
+        or []
+    )
+    since = (datetime.now(timezone.utc) - timedelta(hours=DISMISSAL_HOURS)).isoformat()
+    for row in rows:
+        cap_payload = row.get("cap_payload") or {}
+        if (cap_payload.get("dismissed_at") or "") >= since and score <= (_safe_float(cap_payload.get("score")) or 0):
+            return True
+    return False
+
+
+def _create_pending_alert(event: dict, station: dict, evaluation: dict, priority: str) -> dict | None:
     admin = get_admin_client()
     existing = (
         admin.table("alerts")
@@ -473,6 +496,8 @@ def _create_pending_alert(event: dict, station: dict, evaluation: dict, priority
     assessment = _alert_assessment(station, score, priority)
     if existing:
         return _escalate_pending_alert(existing[0], evaluation, assessment)
+    if _recently_dismissed(event["id"], score):
+        return None
 
     payload = {
         "alert_code": f"CG-{station['station_code']}-{evaluation['id'][:8]}",

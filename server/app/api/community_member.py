@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.dependencies import assigned_village, require_roles
 from app.db.supabase import get_admin_client
+from app.services.alert_service import recently_ended_warning
 
 router = APIRouter(prefix="/community-member", tags=["Community Member"])
 PUBLIC_ALERT_STATUSES = ["approved", "dispatching", "active"]
@@ -167,6 +168,7 @@ async def summary(user: dict = Depends(require_roles("community_member"))):
         "station": station,
         "latest_reading": reading,
         "current_alert": public_alert,
+        "ended_warning": None if public_alert else recently_ended_warning(alert_ids),
         "impact": impact,
         "latest_delivery": latest_delivery,
         "acknowledged_at": acknowledged_at,

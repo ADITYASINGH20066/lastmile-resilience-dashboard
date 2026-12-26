@@ -4,7 +4,7 @@ import { getAuditTrail, type AuditItem } from './api'
 
 const KINDS: Array<[string, string]> = [
   ['all', 'All activity'],
-  ['approval', 'Approvals'],
+  ['approval', 'Decisions'],
   ['alert', 'Alerts'],
   ['evaluation', 'Risk scores'],
   ['delivery', 'Deliveries'],
@@ -48,7 +48,7 @@ export default function AuditPage() {
       <section className="subpage-heading">
         <span className="section-kicker">CONTROL ROOM / AUDIT</span>
         <h1>Who did what, and when</h1>
-        <p>The latest stored records from the rule engine, approvals, dispatch and community, newest first.</p>
+        <p>The latest stored records from the rule engine, decisions, dispatch and community, newest first.</p>
       </section>
       <div className="audit-toolbar">
         <label>

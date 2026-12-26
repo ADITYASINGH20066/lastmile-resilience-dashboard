@@ -208,6 +208,16 @@ export function approveAlert(alertId: string, comments: string) {
   })
 }
 
+// Dismissing a waiting alert or ending a sent warning needs a reason.
+export function decideAlert(alertId: string, action: 'dismiss' | 'close', reason: string) {
+  return apiRequest<Alert>(`/alerts/${alertId}/${action}`, {
+    method: 'POST',
+    body: JSON.stringify({ comments: reason.trim() }),
+  })
+}
+
+export type EndedWarning = { title: string; ended_at: string }
+
 export type AuditItem = {
   id: string
   kind: string
@@ -384,6 +394,7 @@ export type VillageAuthoritySummary = {
   latest_reading: HydroReading | null
   latest_evaluation: RuleEvaluation | null
   current_alert: Alert | null
+  ended_warning: EndedWarning | null
   alert_target: {
     alert_id: string
     target_status?: string | null
@@ -403,6 +414,7 @@ export type CommunityMemberSummary = {
   station: Station | null
   latest_reading: HydroReading | null
   current_alert: Alert | null
+  ended_warning: EndedWarning | null
   impact: ImpactAssessment | null
   latest_delivery: VillageAuthorityDelivery | null
   acknowledged_at: string | null

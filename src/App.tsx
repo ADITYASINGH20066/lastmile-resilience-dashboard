@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import {
   approveAlert,
+  decideAlert,
   getAlert,
   getAlertImpact,
   getDashboardSummary,
@@ -39,6 +40,7 @@ import {
 import { RoleWorkspace, type RoleKey } from './roleWorkspaces'
 import AuditPage from './AuditPage'
 import ConnectivityPage from './ConnectivityPage'
+import RiverTrend from './RiverTrend'
 import { InboundDataPage } from './InboundDataPage'
 import { VillageDeliveryPage } from './VillageDeliveryPage'
 import { signOut, type CurrentUser } from './session'
@@ -63,6 +65,7 @@ type Zone = {
 }
 
 const DEFAULT_RIVER: RiverCode = 'DESANG'
+const POLL_MS = 15_000
 const CONTROL_TABS = ['Command view', 'Inbound data', 'Village delivery', 'Connectivity', 'Audit']
 
 // Keep the brand copy centralized so the exact Sentinel-X expansion from the pitch deck
@@ -71,12 +74,22 @@ const PRODUCT_NAME = 'SENTINEL-X'
 const PRODUCT_DESCRIPTOR = 'Resilient emergency warning & last-mile network'
 const TAGLINE = "When the network dies, the warning doesn't."
 
+function isWaiting(alert: Alert | null | undefined) {
+  return alert?.status === 'pending_approval' || alert?.status === 'draft'
+}
+
+// Alert titles are written by the rule engine and always name the river.
+function riverOf(alert: Alert): RiverCode {
+  return alert.title.toLowerCase().includes('teesta') ? 'TEESTA' : 'DESANG'
+}
+
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value))
 }
 
 function riskLabel(riskLevel: string | null | undefined) {
-  const normalized = (riskLevel ?? 'watch').toLowerCase()
+  if (!riskLevel) return 'NOT SCORED'
+  const normalized = riskLevel.toLowerCase()
   if (normalized === 'critical') return 'CRITICAL'
   if (normalized === 'high') return 'HIGH'
   if (normalized === 'warning') return 'WARNING'
@@ -203,9 +216,11 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
   const [impactError, setImpactError] = useState('')
   const [selectedVillageId, setSelectedVillageId] = useState<string | null>(null)
   const [alertModalOpen, setAlertModalOpen] = useState(false)
-  const [alertDetail, setAlertDetail] = useState<Alert | null>(null)
+  const [openedAlert, setOpenedAlert] = useState<Alert | null>(null)
   const [alertTargets, setAlertTargets] = useState<unknown[]>([])
   const [alertDeliveries, setAlertDeliveries] = useState<unknown[]>([])
+  const [syncedAt, setSyncedAt] = useState<Date | null>(null)
+  const [connectionLost, setConnectionLost] = useState(false)
 
   useEffect(() => {
     if (!operational) return
@@ -226,6 +241,8 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
         if (cancelled) return
 
         setDashboard(summary)
+        setSyncedAt(new Date())
+        setConnectionLost(false)
         setVillages(villageResponse.items)
 
         const stationForRiver = summary.stations.find((entry) => {
@@ -252,6 +269,36 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
     void loadDashboard()
     return () => { cancelled = true }
   }, [riverCode, refreshToken, operational])
+
+  // New alerts must appear without anyone pressing refresh. Only the summary is
+  // replaced, so the selected village and an open review stay as they are.
+  useEffect(() => {
+    if (!operational) return
+    let cancelled = false
+    const timer = window.setInterval(async () => {
+      try {
+        const summary = await getDashboardSummary()
+        if (cancelled) return
+        setDashboard(summary)
+        setSyncedAt(new Date())
+        setConnectionLost(false)
+        setError('')
+      } catch {
+        if (!cancelled) setConnectionLost(true)
+      }
+    }, POLL_MS)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [riverCode, refreshToken, operational])
+
+  // If the risk rises while the review is open, the approver sees the new priority.
+  const alertDetail = dashboard?.active_alerts.find((alert) => alert.id === openedAlert?.id) ?? openedAlert
+
+  const waitingCount = dashboard?.active_alerts.filter(isWaiting).length ?? 0
+  useEffect(() => {
+    const title = document.title
+    if (waitingCount) document.title = `(${waitingCount}) Approval needed — ${PRODUCT_NAME}`
+    return () => { document.title = title }
+  }, [waitingCount])
 
   const stationSnapshot = useMemo(() => {
     if (!dashboard) return null
@@ -290,7 +337,8 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
 
     const alertId = activeAlert.id
     let cancelled = false
-    setImpactLoading(true)
+    // Keep the table on screen while a background update runs.
+    setImpactLoading(impactAssessments.length === 0)
     setImpactError('')
 
     async function loadImpact() {
@@ -329,8 +377,10 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
   const station = stationSnapshot?.station
   const reading = stationSnapshot?.latest_reading
   const priority = activeAlert?.priority ?? latestEvaluation?.alert_priority ?? 'P3'
-  const alertTitle = activeAlert?.title ?? (latestEvaluation?.alert_recommended ? 'Alert recommended — pending approval' : 'No active public alert')
-  const backendAlertStatus = activeAlert?.status?.replaceAll('_', ' ') ?? (latestEvaluation?.alert_recommended ? 'pending approval' : 'standby')
+  const alertTitle = activeAlert?.title ?? 'No open alert'
+  const backendAlertStatus = activeAlert?.status?.replaceAll('_', ' ') ?? 'standby'
+  // Both rivers, so an alert on the one not being viewed is never missed.
+  const waitingAlerts = dashboard?.active_alerts.filter(isWaiting) ?? []
   const alertStatus = backendAlertStatus
   const hasAlert = Boolean(activeAlert || latestEvaluation?.alert_recommended)
 
@@ -420,11 +470,21 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
     if (approved) setAlertModalOpen(false)
   }
 
-  async function openAlertReview() {
-    if (!activeAlert?.id) return
+  async function decideCurrentAlert(action: 'dismiss' | 'close') {
+    if (!alertDetail) return
+    const done = await runAction(async () => {
+      await decideAlert(alertDetail.id, action, approvalComment)
+      return action === 'dismiss' ? 'Alert dismissed. Nothing was sent.' : 'Warning ended. The villages now see that it is over.'
+    })
+    if (done) setAlertModalOpen(false)
+  }
+
+  async function openAlertReview(alert: Alert | null = activeAlert) {
+    if (!alert) return
     try {
-      const details = await getAlert(activeAlert.id)
-      setAlertDetail(details.alert)
+      if (riverOf(alert) !== riverCode) setRiverCode(riverOf(alert))
+      const details = await getAlert(alert.id)
+      setOpenedAlert(details.alert)
       setAlertTargets(details.targets)
       setAlertDeliveries(details.deliveries)
       setApprovalComment('')
@@ -469,7 +529,8 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
     admin: 'System Admin',
   }
 
-  const awaitingApproval = alertDetail?.status === 'pending_approval' || alertDetail?.status === 'draft'
+  const awaitingApproval = isWaiting(alertDetail)
+  const reasonMissing = !approvalComment.trim()
 
   if (loading) {
     return <div className="app-shell"><main className="content"><div className="panel loading-card"><span className="pulse-dot" /> Connecting to {PRODUCT_NAME} command services…</div></main></div>
@@ -533,6 +594,16 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
       )}
 
       <main className="content">
+        {connectionLost && (
+          <div className="panel error-banner" role="alert"><AlertTriangle size={16} /> Connection lost. Showing data from {syncedAt ? formatTime(syncedAt.toISOString()) : 'earlier'}; still trying to reconnect.</div>
+        )}
+        {waitingAlerts.map((alert) => (
+          <div className="panel waiting-banner" role="alert" key={alert.id}>
+            <Siren size={18} />
+            <div><b>{alert.priority ?? 'P3'} warning waiting for a decision</b><span>{alert.title} · raised {formatTime(alert.created_at)} · nothing is sent until someone approves it</span></div>
+            <button className="primary-btn" onClick={() => { void openAlertReview(alert) }}>Review</button>
+          </div>
+        ))}
         {notice && <div className="panel notice-banner" role="status"><CheckCircle2 size={16} /> {notice}</div>}
         {actionError && !alertModalOpen && <div className="panel error-banner" role="alert"><AlertTriangle size={16} /> {actionError}</div>}
         {selectedRole === 'disaster_authority' && error && <div className="panel error-banner" role="alert"><AlertTriangle size={16} /> {error}</div>}
@@ -643,6 +714,7 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
                 <div><small>HFL</small><b>{station?.highest_flood_level_m != null ? `${Number(station.highest_flood_level_m).toFixed(2)} m` : '—'}</b></div>
               </div>
               <div className="hazard-foot"><span>Rise rate <b>{reading?.water_level_rate_m_hr != null ? `${Number(reading.water_level_rate_m_hr).toFixed(2)} m/hr` : '—'}</b></span><span>Observed <b>{formatTime(reading?.observed_at)}</b></span></div>
+              <RiverTrend key={station?.station_code} station={station} latestReadingId={reading?.id} />
             </div>
 
             <div className="panel alert-card">
@@ -659,9 +731,9 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
                 <span><b>{latestEvaluation?.total_score ?? '—'}</b> risk score</span>
               </div>
               {activeAlert ? (
-                <button className="primary-btn" onClick={openAlertReview}><ShieldCheck size={16} /> Review alert & impact <ArrowRight size={15} /></button>
+                <button className="primary-btn" onClick={() => { void openAlertReview() }}><ShieldCheck size={16} /> Review alert & impact <ArrowRight size={15} /></button>
               ) : (
-                <div className="approval-note"><Info size={15} /><span>{latestEvaluation?.alert_recommended ? 'An alert is recommended. Human approval is required before public dispatch.' : 'No public alert is currently recommended.'}</span></div>
+                <div className="approval-note"><Info size={15} /><span>{latestEvaluation?.alert_recommended ? 'The latest score is high, but its alert was dismissed or ended. A higher score raises a new one.' : 'No public alert is currently recommended.'}</span></div>
               )}
             </div>
           </aside>
@@ -718,7 +790,7 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
       </main>
 
       <footer>
-        <span><span className="pulse-dot" /> {operational ? `Last evaluation ${formatTime(latestEvaluation?.evaluated_at ?? reading?.observed_at)}` : 'Refreshes every 30 seconds'}</span>
+        <span><span className="pulse-dot" /> {operational ? `Updated ${formatTime(syncedAt?.toISOString())} · refreshes every 15 seconds` : 'Refreshes every 30 seconds'}</span>
         <span>{PRODUCT_NAME} <span className="footer-divider" /> {roleLabel[selectedRole]} workspace <span className="footer-divider" /> {demoMode ? 'demo data' : 'v1.0'}</span>
       </footer>
 
@@ -756,16 +828,25 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
 
             {awaitingApproval ? (
               <div className="approval-action-panel">
-                <div><b>Approve this public warning?</b><span>It goes to every assessed village and cannot be recalled here. Dispatch is simulated: no real SMS, call or siren is triggered.</span></div>
-                <label className="approval-comment"><span>Comment for the audit trail (optional)</span><textarea rows={2} maxLength={1000} value={approvalComment} onChange={(event) => setApprovalComment(event.target.value)} /></label>
+                <div><b>Approve this public warning?</b><span>It goes to every assessed village at once. Dispatch is simulated: no real SMS, call or siren is triggered.</span></div>
+                <label className="approval-comment"><span>Comment for the audit trail (needed to dismiss)</span><textarea rows={2} maxLength={1000} value={approvalComment} onChange={(event) => setApprovalComment(event.target.value)} /></label>
                 {actionError && <div className="login-error" role="alert"><AlertTriangle size={16} /> {actionError}</div>}
-                <div className="approval-actions">
+                <div className="approval-actions three">
                   <button className="outline-btn" onClick={() => setAlertModalOpen(false)}>Not now</button>
+                  <button className="outline-btn" disabled={actionBusy || reasonMissing} title={reasonMissing ? 'Write a comment first' : undefined} onClick={() => void decideCurrentAlert('dismiss')}>Dismiss alert</button>
                   <button className="primary-btn" disabled={actionBusy} onClick={() => void approveCurrentAlert()}><Send size={16} /> {actionBusy ? 'Dispatching…' : 'Approve and dispatch'}</button>
                 </div>
               </div>
             ) : (
-            <button className="primary-btn modal-close" onClick={() => setAlertModalOpen(false)}><CheckCircle2 size={16} /> Close review</button>
+              <div className="approval-action-panel end-warning">
+                <div><b>Is the danger over?</b><span>Ending the warning tells the villages it is over. If the river becomes dangerous again, a new alert is raised.</span></div>
+                <label className="approval-comment"><span>Reason for the audit trail (needed to end the warning)</span><textarea rows={2} maxLength={1000} value={approvalComment} onChange={(event) => setApprovalComment(event.target.value)} /></label>
+                {actionError && <div className="login-error" role="alert"><AlertTriangle size={16} /> {actionError}</div>}
+                <div className="approval-actions">
+                  <button className="outline-btn" disabled={actionBusy || reasonMissing} title={reasonMissing ? 'Write a reason first' : undefined} onClick={() => void decideCurrentAlert('close')}>End warning</button>
+                  <button className="primary-btn" onClick={() => setAlertModalOpen(false)}><CheckCircle2 size={16} /> Close review</button>
+                </div>
+              </div>
             )}
           </section>
         </div>

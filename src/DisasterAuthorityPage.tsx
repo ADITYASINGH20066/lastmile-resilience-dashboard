@@ -11,6 +11,7 @@ import {
   Siren,
   Users,
 } from 'lucide-react'
+import RiverTrend from './RiverTrend'
 import type { Alert, ImpactAssessment, RuleEvaluation, Station, HydroReading } from './api'
 
 export type DisasterAuthorityZone = {
@@ -97,7 +98,7 @@ export default function DisasterAuthorityPage({
   const sortedZones = [...zones].sort((a, b) => (a.downstreamOrder ?? 999) - (b.downstreamOrder ?? 999))
   const highestRisk = [...sortedZones].sort((a, b) => (b.riskScore ?? -1) - (a.riskScore ?? -1))[0]
   const nearest = [...impactAssessments].sort((a, b) => a.time_to_impact_minutes - b.time_to_impact_minutes)[0]
-  const recommended = Boolean(latestEvaluation?.alert_recommended || activeAlert)
+  const waiting = activeAlert?.status === 'pending_approval' || activeAlert?.status === 'draft'
 
   return (
     <div className="disaster-authority-page">
@@ -135,8 +136,8 @@ export default function DisasterAuthorityPage({
         />
         <DecisionMetric
           label="ALERT READINESS"
-          value={activeAlert ? (activeAlert.priority ?? 'P3') : recommended ? 'REVIEW' : 'NONE'}
-          detail={activeAlert ? activeAlert.status.replaceAll('_', ' ') : recommended ? 'Human decision required' : 'Monitoring only'}
+          value={activeAlert ? (activeAlert.priority ?? 'P3') : 'NONE'}
+          detail={activeAlert ? activeAlert.status.replaceAll('_', ' ') : 'Monitoring only'}
           icon={<Siren size={18} />}
         />
       </section>
@@ -174,6 +175,8 @@ export default function DisasterAuthorityPage({
             <div><span>HFL</span><b>{station?.highest_flood_level_m != null ? `${Number(station.highest_flood_level_m).toFixed(2)} m` : '—'}</b></div>
           </div>
 
+          <RiverTrend key={station?.station_code} station={station} latestReadingId={reading?.id} />
+
           <div className="da-hazard-note">
             <Droplets size={16} />
             <span>The authority view treats the station reading as the regional hazard signal; village risk and ETA come separately from the impact assessment.</span>
@@ -183,8 +186,8 @@ export default function DisasterAuthorityPage({
         <section className="panel da-alert-card">
           <div className="panel-head compact">
             <div><span className="section-kicker">02 / DECISION GATE</span><h2>Public warning readiness</h2></div>
-            <span className={'status-badge ' + (recommended ? 'pending' : 'normal')}>
-              {activeAlert ? 'ACTIVE REVIEW' : recommended ? 'REVIEW REQUIRED' : 'NO ALERT'}
+            <span className={'status-badge ' + (activeAlert ? 'pending' : 'normal')}>
+              {waiting ? 'REVIEW REQUIRED' : activeAlert ? 'WARNING SENT' : 'NO OPEN ALERT'}
             </span>
           </div>
 

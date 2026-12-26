@@ -229,6 +229,9 @@ export default function VillageAuthorityPage() {
 
             <section className="panel va-alert-card">
               <div className="panel-head compact"><div><span className="section-kicker">02 / WARNING DELIVERY</span><h2>Local warning package</h2></div></div>
+              {summary.ended_warning && (
+                <div className="all-clear" role="status"><CheckCircle2 size={18} /><div><b>The warning has ended</b><span>{summary.ended_warning.title} ended at {formatTime(summary.ended_warning.ended_at)}.</span></div></div>
+              )}
               {currentAlert ? (
                 <>
                   <div className={'va-alert-banner ' + (summary.current_alert?.priority === 'P0' ? 'critical' : 'warning')}>
@@ -239,7 +242,7 @@ export default function VillageAuthorityPage() {
                   <div className="va-instruction"><ShieldCheck size={15} /><span>{currentAlert.instruction ?? 'Follow local disaster-management instructions and move toward the designated safe area if directed.'}</span></div>
                 </>
               ) : alertRecommended ? (
-                <div className="va-alert-pending"><AlertTriangle size={19} /><div><b>Alert recommended by the rule engine</b><span>No local public dispatch is shown yet because the human authorization gate has not approved the warning.</span></div></div>
+                <div className="va-alert-pending"><AlertTriangle size={19} /><div><b>Alert recommended by the rule engine</b><span>The latest score is high, but no approved warning is in force for this village.</span></div></div>
               ) : (
                 <div className="va-alert-clear"><CheckCircle2 size={19} /><div><b>No local public warning</b><span>The latest decision data does not currently show an alert recommendation for this station.</span></div></div>
               )}
