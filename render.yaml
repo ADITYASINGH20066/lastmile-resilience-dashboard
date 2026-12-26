@@ -2,6 +2,7 @@ services:
   - type: web
     name: lastmile-resilience-dashboard
     runtime: docker
+    plan: free
     healthCheckPath: /api/health
     envVars:
       # Starts with sample data. For real data set DEMO_MODE to false and fill in
