@@ -205,7 +205,7 @@ export default function DisasterAuthorityPage({
             </div>
           )}
 
-          <div className="da-authorization-note">The dashboard exposes decision readiness; public dispatch remains protected by the authenticated approval flow planned for a later phase.</div>
+          <div className="da-authorization-note">Approving sends the warning to every assessed village. Your name and comment are kept in the audit trail.</div>
         </section>
       </section>
 

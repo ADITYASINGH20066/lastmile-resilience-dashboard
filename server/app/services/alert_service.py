@@ -65,13 +65,15 @@ async def approve_alert(
             }
         )
         .eq("id", str(alert_id))
+        # Claim it atomically, so two approvers cannot dispatch the alert twice.
+        .in_("status", ["draft", "pending_approval"])
         .select("*")
         .execute()
     )
 
     if not updated_response.data:
         raise ValueError(
-            "Failed to update alert approval status"
+            "This alert was already approved by someone else"
         )
 
     updated_alert = updated_response.data[0]
@@ -306,16 +308,7 @@ async def dispatch_to_targets(
                     "attempt_number": 1,
                     "sent_at": now,
                     "delivered_at": now,
-                    "acknowledged_at": (
-                        now
-                        if channel
-                        in {
-                            "app_push",
-                            "sms",
-                            "lora",
-                        }
-                        else None
-                    ),
+                    "acknowledged_at": None,
                     "failure_reason": None,
                     "is_simulated": True,
                     "metadata": {

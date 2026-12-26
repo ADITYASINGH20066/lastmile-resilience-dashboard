@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth.dependencies import assigned_village, require_roles
 from app.db.supabase import get_admin_client
-from app.schemas import CommunityReportCreate
-from app.services.rule_engine import evaluate_community_report
 
 router = APIRouter(prefix="/village-authority", tags=["Village Authority"])
 ACTIVE_ALERT_STATUSES = ["pending_approval", "approved", "dispatching", "active"]
@@ -74,8 +72,12 @@ def _latest_evaluation(station_id: str | None, reading_id: str | None) -> dict |
 
 
 @router.get("/summary")
-async def summary(village_id: UUID = Query(...), report_limit: int = Query(default=12, ge=1, le=50)):
-    """Demo-compatible village-scoped summary. Auth will later supply village_id server-side."""
+async def summary(
+    report_limit: int = Query(default=12, ge=1, le=50),
+    user: dict = Depends(require_roles("village_authority")),
+):
+    """Read model for the signed-in user's own village."""
+    village_id = assigned_village(user)
     admin = get_admin_client()
     village = _village(village_id)
     basin = _one("basins", {"id": village["basin_id"]}, "id,basin_code,basin_name,river_system")
@@ -121,8 +123,6 @@ async def summary(village_id: UUID = Query(...), report_limit: int = Query(defau
 
     village_public = {key: value for key, value in village.items() if key != "basin_id"}
     return {
-        "mode": "demo",
-        "demo_only": True,
         "village": village_public,
         "basin": basin,
         "station": station,
@@ -134,45 +134,3 @@ async def summary(village_id: UUID = Query(...), report_limit: int = Query(defau
         "deliveries": deliveries,
         "reports": reports,
     }
-
-
-@router.post("/demo/reports")
-async def create_demo_report(payload: CommunityReportCreate):
-    """Demo-only write path: same community_reports shape and same rule-engine evaluation."""
-    admin = get_admin_client()
-    if not payload.village_id:
-        raise HTTPException(400, "village_id is required for village-authority demo reports")
-    village = _village(payload.village_id)
-    station = _one("hydro_stations", {"id": payload.station_id}, "id,basin_id,station_name,river_name")
-    if not station:
-        raise HTTPException(404, "Selected station not found")
-    if str(station["basin_id"]) != str(village["basin_id"]):
-        raise HTTPException(400, "Station does not belong to the selected village's basin")
-
-    now = datetime.now(timezone.utc).isoformat()
-    report_code = f"CR-DEMO-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
-    metadata = dict(payload.metadata or {})
-    metadata.update({"demo": True, "demo_context": "village_authority"})
-    response = (
-        admin.table("community_reports").insert({
-            "report_code": report_code,
-            "village_id": str(payload.village_id),
-            "station_id": str(payload.station_id),
-            "submitted_at": now,
-            "latitude": payload.latitude if payload.latitude is not None else village.get("latitude"),
-            "longitude": payload.longitude if payload.longitude is not None else village.get("longitude"),
-            "report_type": payload.report_type,
-            "description": payload.description,
-            "severity": payload.severity,
-            "multimedia_url": payload.multimedia_url,
-            "reporter_user_id": None,
-            "verification_status": "pending",
-            "trust_score": None,
-            "metadata": metadata,
-        }).select("*").execute()
-    )
-    if not response.data:
-        raise ValueError("Failed to create community report")
-    report = response.data[0]
-    evaluation = evaluate_community_report(report)
-    return {"report": report, "evaluation": evaluation}

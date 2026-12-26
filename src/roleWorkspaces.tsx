@@ -98,6 +98,7 @@ function eta(value: number | null | undefined) {
 function WorkspaceHeader({ role, riverCode }: { role: RoleKey; riverCode: 'TEESTA' | 'DESANG' }) {
   const meta = ROLE_META[role]
   const isVillageAuthority = role === 'village_authority'
+  const isRegional = role === 'disaster_authority'
   return (
     <section className="role-hero panel">
       <div>
@@ -106,8 +107,8 @@ function WorkspaceHeader({ role, riverCode }: { role: RoleKey; riverCode: 'TEEST
         <p>{meta.description}</p>
       </div>
       <div className="role-context">
-        <span>{isVillageAuthority ? 'LOCAL IDENTITY' : 'ACTIVE BASIN'}</span>
-        <b>{isVillageAuthority ? 'Selected village below' : riverCode === 'TEESTA' ? 'Teesta / Melli' : 'Desang / Nanglamoraghat'}</b>
+        <span>{isRegional ? 'ACTIVE BASIN' : 'SCOPE'}</span>
+        <b>{role === 'admin' ? 'Whole platform' : !isRegional ? 'Your assigned village' : riverCode === 'TEESTA' ? 'Teesta / Melli' : 'Desang / Nanglamoraghat'}</b>
         <small>AUTHORIZATION LAYER: {role === 'community_member' ? 'CITIZEN' : isVillageAuthority ? 'LOCAL' : 'OPERATIONAL'}</small>
       </div>
     </section>
@@ -120,8 +121,8 @@ export function RoleWorkspace(props: Props) {
     <div className="role-workspace">
       <WorkspaceHeader role={role} riverCode={props.riverCode} />
       {role === 'disaster_authority' && <DisasterAuthorityPanel {...props} />}
-      {role === 'village_authority' && <VillageAuthorityPanel {...props} />}
-      {role === 'community_member' && <CommunityMemberPanel {...props} />}
+      {role === 'village_authority' && <VillageAuthorityPanel />}
+      {role === 'community_member' && <CommunityMemberPanel />}
       {role === 'admin' && <AdminPanel />}
     </div>
   )
@@ -154,12 +155,12 @@ function DisasterAuthorityPanel(props: Props) {
   )
 }
 
-function VillageAuthorityPanel(props: Props) {
-  return <VillageAuthorityPage riverCode={props.riverCode} />
+function VillageAuthorityPanel() {
+  return <VillageAuthorityPage />
 }
 
-function CommunityMemberPanel(props: Props) {
-  return <CommunityMemberPage riverCode={props.riverCode} />
+function CommunityMemberPanel() {
+  return <CommunityMemberPage />
 }
 
 function AdminPanel() {

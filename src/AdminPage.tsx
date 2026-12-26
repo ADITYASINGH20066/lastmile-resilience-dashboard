@@ -180,14 +180,14 @@ export default function AdminPage() {
               <span className="section-kicker">04 / AUTHORIZATION READINESS</span>
               <h2>Role directory</h2>
             </div>
-            <span className="simulation-chip">AUTH PENDING</span>
+            <span className="simulation-chip">ENFORCED BY API</span>
           </div>
           <div className="admin-role-counts">
             {data.role_counts.map((item) => (
               <div key={item.role}><span>{item.label}</span><b>{formatNumber(item.count)}</b></div>
             ))}
           </div>
-          <div className="auth-boundary"><UserRound size={15} /><span>Current demo routing is UI-selected. Later, Supabase Auth + user_profiles will become the authoritative source of role and village scope.</span></div>
+          <div className="auth-boundary"><UserRound size={15} /><span>Role and village come from each account's user_profiles record. The API checks them on every request.</span></div>
         </section>
 
         <section className="panel admin-section-card">
@@ -215,7 +215,7 @@ export default function AdminPage() {
             <div><b>SACHET ingestion</b><span>Idle / future scope</span></div>
             <div><b>Sentinel integration</b><span>Idle / future scope</span></div>
             <div><b>Offline Android relay telemetry</b><span>Integration pending</span></div>
-            <div><b>Real authentication</b><span>Next security integration</span></div>
+            <div><b>SMS, call and siren providers</b><span>Simulated dispatch</span></div>
           </div>
         </section>
 

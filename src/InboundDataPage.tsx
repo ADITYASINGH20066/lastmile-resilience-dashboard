@@ -273,7 +273,7 @@ export function InboundDataPage({
             <div><span className="section-kicker">PROCESSING CHAIN</span><h2>Where the data goes</h2></div>
           </div>
           <div className="inbound-flow">
-            <FlowStep icon={<Database size={15} />} title="Received" detail="Persisted in Supabase" />
+            <FlowStep icon={<Database size={15} />} title="Received" detail="Saved to the database" />
             <div className="flow-arrow">↓</div>
             <FlowStep icon={<Activity size={15} />} title="Evaluated" detail="Same rule engine" />
             <div className="flow-arrow">↓</div>

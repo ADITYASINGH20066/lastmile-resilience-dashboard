@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from app.db.supabase import get_admin_client
+from app.db.supabase import first_row, get_admin_client
 from app.services.impact_engine import build_impact_assessment
 from app.services.rule_engine import evaluate_hydro_reading
 
@@ -10,13 +10,10 @@ from app.services.rule_engine import evaluate_hydro_reading
 async def replay_river(river_code: str, station_code: str | None, limit: int, delay_seconds: float) -> dict:
     admin = get_admin_client()
 
-    basin = (
+    basin = first_row(
         admin.table("basins")
         .select("id,basin_code,basin_name,river_system")
         .eq("basin_code", river_code.upper())
-        .single()
-        .execute()
-        .data
     )
     if not basin:
         raise ValueError("River/basin not found")

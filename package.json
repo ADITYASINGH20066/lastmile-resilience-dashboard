@@ -7,7 +7,7 @@
     "dev": "vite --host",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "server": "npm install --prefix server --no-audit --no-fund && npm --prefix server run build && npm --prefix server run start"
+    "server": "cd server && python -m uvicorn app.main:app --reload"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",

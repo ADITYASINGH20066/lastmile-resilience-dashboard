@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import get_admin_client
 
 router = APIRouter(prefix="/inbound", tags=["Inbound"])
@@ -25,6 +26,7 @@ def _safe_error(exc: Exception) -> str:
 async def inbound_summary(
     river_code: str = Query(..., min_length=2),
     limit: int = Query(default=50, ge=1, le=100),
+    user: dict = Depends(require_roles(*OPERATIONAL_ROLES)),
 ):
     """Return normalized inbound evidence for one basin.
 
@@ -32,6 +34,7 @@ async def inbound_summary(
     maintaining a brittle allow-list of every optional column. The frontend receives
     a normalized shape, while future schema additions remain backward compatible.
     """
+    del user
     admin = get_admin_client()
     code = river_code.upper().strip()
 

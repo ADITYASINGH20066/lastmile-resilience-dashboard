@@ -1,13 +1,19 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from pathlib import Path
 
-from app.api import admin, alerts, auth, community, community_member, dashboard, health, hydro, replay, rivers, sensors, village_authority
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+
+from app.api import (
+    admin, alerts, audit, auth, community, community_member, connectivity, dashboard, health,
+    hydro, inbound, replay, rivers, sensors, village_authority, village_delivery,
+)
 from app.core.config import get_settings
 
 settings = get_settings()
 
 app = FastAPI(
-    title="Himalayan CascadeGuard API",
+    title="SENTINEL-X API",
     version="0.1.0",
     description="Prototype backend for two-river rule-based hazard scoring and resilient alert workflow.",
 )
@@ -32,12 +38,23 @@ app.include_router(replay.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(village_authority.router, prefix="/api")
 app.include_router(community_member.router, prefix="/api")
+app.include_router(inbound.router, prefix="/api")
+app.include_router(village_delivery.router, prefix="/api")
+app.include_router(connectivity.router, prefix="/api")
+app.include_router(audit.router, prefix="/api")
 
 
-@app.get("/")
-async def root():
-    return {
-        "service": "Himalayan CascadeGuard",
-        "status": "running",
-        "docs": "/docs",
-    }
+DIST = Path(__file__).resolve().parents[2] / "dist"
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def frontend(path: str):
+    """Serve the built dashboard, so one service hosts both the UI and the API."""
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(404, "Not found")
+    if not DIST.is_dir():
+        return {"service": "SENTINEL-X", "status": "running", "docs": "/docs"}
+    file = (DIST / path).resolve()
+    if file.is_relative_to(DIST) and file.is_file():
+        return FileResponse(file)
+    return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})

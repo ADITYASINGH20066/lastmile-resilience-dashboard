@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import get_admin_client
 
 router = APIRouter(prefix="/village-delivery", tags=["Village Delivery"])
@@ -24,6 +25,7 @@ def _preferred_route(village: dict[str, Any]) -> list[str]:
 @router.get("/summary")
 async def village_delivery_summary(
     river_code: str = Query(..., min_length=2),
+    user: dict = Depends(require_roles(*OPERATIONAL_ROLES)),
 ):
     """Return the backend delivery picture for every village in one basin.
 
@@ -31,6 +33,7 @@ async def village_delivery_summary(
     an explicit backend action. It only joins existing alert, impact, target and
     delivery records into a UI-safe operational view.
     """
+    del user
     admin = get_admin_client()
     code = river_code.upper().strip()
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException
@@ -19,7 +20,13 @@ async def create_sensor_reading(
 ):
     settings = get_settings()
 
-    if settings.sensor_ingest_key and x_sensor_key != settings.sensor_ingest_key:
+    if not settings.sensor_ingest_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Sensor ingestion is disabled until SENSOR_INGEST_KEY is set",
+        )
+
+    if not secrets.compare_digest((x_sensor_key or "").encode(), settings.sensor_ingest_key.encode()):
         raise HTTPException(
             status_code=401,
             detail="Invalid sensor ingestion key",
