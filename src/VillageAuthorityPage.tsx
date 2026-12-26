@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
   ClipboardList,
   CloudOff,
   Gauge,
@@ -19,17 +18,12 @@ import {
 import {
   getCommunityReportOptions,
   getVillageAuthoritySummary,
-  getVillages,
-  submitDemoVillageReport,
+  submitCommunityReport,
+  verifyCommunityReport,
   type CommunityReportOption,
   type CommunityReportOptions,
-  type Village,
   type VillageAuthoritySummary,
 } from './api'
-
-type Props = {
-  riverCode: 'TEESTA' | 'DESANG'
-}
 
 type Risk = 'normal' | 'watch' | 'warning' | 'high' | 'critical'
 
@@ -79,13 +73,11 @@ function deliveryClass(value: string | null | undefined) {
   return 'pending'
 }
 
-export default function VillageAuthorityPage({ riverCode }: Props) {
-  const [villages, setVillages] = useState<Village[]>([])
-  const [selectedVillageId, setSelectedVillageId] = useState('')
+export default function VillageAuthorityPage() {
   const [summary, setSummary] = useState<VillageAuthoritySummary | null>(null)
   const [reportOptions, setReportOptions] = useState<CommunityReportOptions | null>(null)
-  const [loadingVillages, setLoadingVillages] = useState(true)
-  const [loadingSummary, setLoadingSummary] = useState(false)
+  const [loadingSummary, setLoadingSummary] = useState(true)
+  const [verifyingId, setVerifyingId] = useState('')
   const [loadingOptions, setLoadingOptions] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -93,31 +85,6 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
   const [reportType, setReportType] = useState('water_rise')
   const [severity, setSeverity] = useState('moderate')
   const [description, setDescription] = useState('')
-
-  useEffect(() => {
-    let cancelled = false
-    setLoadingVillages(true)
-    setError('')
-
-    Promise.all([getVillages('TEESTA'), getVillages('DESANG')])
-      .then(([teesta, desang]) => {
-        if (cancelled) return
-        const merged = [...teesta.items, ...desang.items]
-        const deduped = Array.from(new Map(merged.map((village) => [village.id, village])).values())
-        deduped.sort((a, b) => a.village_name.localeCompare(b.village_name))
-        setVillages(deduped)
-        const preferred = (riverCode === 'TEESTA' ? teesta.items : desang.items)[0]?.id ?? deduped[0]?.id ?? ''
-        setSelectedVillageId(preferred)
-      })
-      .catch((loadError) => {
-        if (!cancelled) setError(loadError instanceof Error ? loadError.message : 'Unable to load village list')
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingVillages(false)
-      })
-
-    return () => { cancelled = true }
-  }, [riverCode])
 
   useEffect(() => {
     let cancelled = false
@@ -140,36 +107,43 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
     return () => { cancelled = true }
   }, [])
 
-  async function loadSummary(villageId: string) {
-    if (!villageId) return
-    setLoadingSummary(true)
-    setError('')
+  async function loadSummary() {
     try {
-      const next = await getVillageAuthoritySummary(villageId)
-      setSummary(next)
+      setSummary(await getVillageAuthoritySummary())
+      setError('')
     } catch (loadError) {
-      setSummary(null)
       setError(loadError instanceof Error ? loadError.message : 'Unable to load village authority data')
     } finally {
       setLoadingSummary(false)
     }
   }
 
+  // Warnings must appear without a manual reload.
   useEffect(() => {
-    void loadSummary(selectedVillageId)
-  }, [selectedVillageId])
+    void loadSummary()
+    const timer = window.setInterval(() => void loadSummary(), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
-  const selectedVillage = useMemo(
-    () => villages.find((village) => village.id === selectedVillageId) ?? null,
-    [selectedVillageId, villages],
-  )
+  async function verifyReport(reportId: string) {
+    setVerifyingId(reportId)
+    setError('')
+    try {
+      await verifyCommunityReport(reportId)
+      await loadSummary()
+    } catch (verifyError) {
+      setError(verifyError instanceof Error ? verifyError.message : 'Unable to verify report')
+    } finally {
+      setVerifyingId('')
+    }
+  }
 
   const localRisk = riskClass(summary?.impact?.risk_level ?? summary?.latest_evaluation?.risk_level)
   const publicAlert = summary?.current_alert
   const alertRecommended = Boolean(summary?.latest_evaluation?.alert_recommended)
   const hasPublicWarning = Boolean(publicAlert && publicAlert.status !== 'pending_approval')
   const currentAlert = summary?.current_alert ?? null
-  const latestDelivery = summary?.deliveries[0] ?? null
+  const latestDelivery = summary?.deliveries.find((item) => item.channel === 'lora') ?? summary?.deliveries[0] ?? null
 
   async function submitReport() {
     if (!summary?.village.id || !summary.station?.id || !reportType || !severity) return
@@ -177,18 +151,15 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
     setSubmitState('')
     setError('')
     try {
-      await submitDemoVillageReport({
-        village_id: summary.village.id,
+      await submitCommunityReport({
         station_id: summary.station.id,
         report_type: reportType,
         severity,
         description: description.trim() || undefined,
-        latitude: summary.village.latitude,
-        longitude: summary.village.longitude,
       })
       setDescription('')
-      setSubmitState('Report stored in community_reports and sent through the same rule-engine path.')
-      await loadSummary(summary.village.id)
+      setSubmitState('Report submitted. It counts towards the risk score once it is verified.')
+      await loadSummary()
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Unable to submit report')
     } finally {
@@ -202,45 +173,13 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
         <div>
           <span className="section-kicker">VILLAGE AUTHORITY / SENTINEL-X</span>
           <h1>One village. One local operating view.</h1>
-          <p>
-            This workspace is intentionally scoped to a single village. In the authenticated version,
-            this identity will come from <code>user_profiles.village_id</code>; for the demo, select the village below.
-          </p>
+          <p>Conditions, warnings and reports for the village assigned to your account.</p>
         </div>
         <div className="va-demo-identity">
-          <span>DEMO IDENTITY</span>
-          <strong>Village Authority</strong>
-          <small>{summary?.basin?.basin_name ?? 'Select a village'}</small>
+          <span>ASSIGNED VILLAGE</span>
+          <strong>{summary?.village.village_name ?? '—'}</strong>
+          <small>{summary?.basin.basin_name ?? ''}</small>
         </div>
-      </section>
-
-      <section className="panel va-selector-card">
-        <div className="va-selector-copy">
-          <span className="section-kicker">LOCAL IDENTITY</span>
-          <h2>Select assigned village</h2>
-          <p>Only the selected village's conditions, warning delivery and community reports are loaded.</p>
-        </div>
-        <label className="va-select-wrap">
-          <span>Village</span>
-          <div className="va-select-control">
-            <MapPin size={16} />
-            <select
-              value={selectedVillageId}
-              onChange={(event) => {
-                setSelectedVillageId(event.target.value)
-                setSubmitState('')
-                setDescription('')
-              }}
-              disabled={loadingVillages}
-            >
-              {loadingVillages ? <option value="">Loading villages…</option> : null}
-              {villages.map((village) => (
-                <option key={village.id} value={village.id}>{village.village_name}</option>
-              ))}
-            </select>
-            <ChevronDown size={15} />
-          </div>
-        </label>
       </section>
 
       {error ? <div className="panel va-error"><AlertTriangle size={17} /><span>{error}</span></div> : null}
@@ -290,6 +229,9 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
 
             <section className="panel va-alert-card">
               <div className="panel-head compact"><div><span className="section-kicker">02 / WARNING DELIVERY</span><h2>Local warning package</h2></div></div>
+              {summary.ended_warning && (
+                <div className="all-clear" role="status"><CheckCircle2 size={18} /><div><b>The warning has ended</b><span>{summary.ended_warning.title} ended at {formatTime(summary.ended_warning.ended_at)}.</span></div></div>
+              )}
               {currentAlert ? (
                 <>
                   <div className={'va-alert-banner ' + (summary.current_alert?.priority === 'P0' ? 'critical' : 'warning')}>
@@ -300,7 +242,7 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
                   <div className="va-instruction"><ShieldCheck size={15} /><span>{currentAlert.instruction ?? 'Follow local disaster-management instructions and move toward the designated safe area if directed.'}</span></div>
                 </>
               ) : alertRecommended ? (
-                <div className="va-alert-pending"><AlertTriangle size={19} /><div><b>Alert recommended by the rule engine</b><span>No local public dispatch is shown yet because the human authorization gate has not approved the warning.</span></div></div>
+                <div className="va-alert-pending"><AlertTriangle size={19} /><div><b>Alert recommended by the rule engine</b><span>The latest score is high, but no approved warning is in force for this village.</span></div></div>
               ) : (
                 <div className="va-alert-clear"><CheckCircle2 size={19} /><div><b>No local public warning</b><span>The latest decision data does not currently show an alert recommendation for this station.</span></div></div>
               )}
@@ -314,14 +256,14 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
           </div>
 
           <section className="panel va-connectivity-card">
-            <div className="panel-head compact"><div><span className="section-kicker">03 / LAST-MILE CONNECTIVITY</span><h2>How this village can receive a warning</h2></div><span className="va-source-chip">DEMO TELEMETRY</span></div>
+            <div className="panel-head compact"><div><span className="section-kicker">03 / LAST-MILE CONNECTIVITY</span><h2>How this village can receive a warning</h2></div><span className="va-source-chip">STORED RECORDS</span></div>
             <div className="va-channel-grid">
               <div className={summary.village.internet_available ? 'active' : ''}><Wifi size={18} /><span>Internet</span><b>{summary.village.internet_available ? 'AVAILABLE' : 'OFFLINE'}</b></div>
               <div className={summary.village.cellular_available ? 'active' : ''}><TowerControl size={18} /><span>Cellular</span><b>{summary.village.cellular_available ? 'AVAILABLE' : 'OFFLINE'}</b></div>
               <div className={latestDelivery?.channel === 'lora' ? 'active' : ''}><Radio size={18} /><span>Offline relay</span><b>{latestDelivery?.channel === 'lora' ? 'RECENT DELIVERY' : 'STANDBY'}</b></div>
               <div><Smartphone size={18} /><span>Village device state</span><b>{latestDelivery?.delivery_status ? titleCase(latestDelivery.delivery_status) : 'NO RECORD'}</b></div>
             </div>
-            <div className="va-connectivity-note"><CloudOff size={15} /><span>The local authority can see stored delivery records, but this phase does not fake live network telemetry or relay-phone state.</span></div>
+            <div className="va-connectivity-note"><CloudOff size={15} /><span>These are stored delivery records and configured channels, not live network measurements.</span></div>
           </section>
 
           <div className="va-main-grid">
@@ -332,17 +274,17 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
                   {summary.reports.map((report) => (
                     <article key={report.id} className="va-report-row">
                       <div className="va-report-main"><div><b>{titleCase(report.report_type)}</b><span className={'va-severity ' + riskClass(report.severity)}>{report.severity.toUpperCase()}</span></div><p>{report.description || 'No description supplied.'}</p></div>
-                      <div className="va-report-meta"><b>{titleCase(report.verification_status)}</b><span>{formatDateTime(report.submitted_at)}</span><small>{report.report_code ?? report.id.slice(0, 8)}</small></div>
+                      <div className="va-report-meta"><b>{titleCase(report.verification_status)}</b><span>{formatDateTime(report.submitted_at)}</span><small>{report.report_code ?? report.id.slice(0, 8)}</small>{report.verification_status === 'pending' ? <button className="outline-btn" disabled={verifyingId !== ''} onClick={() => void verifyReport(report.id)}>{verifyingId === report.id ? 'Verifying…' : 'Verify'}</button> : null}</div>
                     </article>
                   ))}
                 </div>
               ) : <div className="va-empty"><ClipboardList size={18} /><span>No community reports are stored for this village yet.</span></div>}
-              <div className="va-data-boundary"><ShieldCheck size={15} /><span>The list is filtered by <code>community_reports.village_id</code>. No other village's report is loaded into this workspace.</span></div>
+              <div className="va-data-boundary"><ShieldCheck size={15} /><span>Only reports from your village are shown. Verify a report after confirming it locally; verified reports add to the risk score.</span></div>
             </section>
 
             <section className="panel va-submit-card">
-              <div className="panel-head compact"><div><span className="section-kicker">05 / LOCAL REPORTING</span><h2>Submit a village situation report</h2></div><span className="va-source-chip">SAME REPORT SCHEMA</span></div>
-              <p className="va-form-intro">This demo form writes to <code>community_reports</code> with the selected village and its monitoring station, then sends the stored report through the existing rule-engine evaluation path.</p>
+              <div className="panel-head compact"><div><span className="section-kicker">05 / LOCAL REPORTING</span><h2>Submit a village situation report</h2></div></div>
+              <p className="va-form-intro">Your report is saved against your village and its monitoring station, then assessed by the rule engine.</p>
               <label><span>Observation type</span><select value={reportType} onChange={(event) => setReportType(event.target.value)} disabled={loadingOptions || submitting}>{reportOptions?.report_types.map((option: CommunityReportOption) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
               <label><span>Severity</span><select value={severity} onChange={(event) => setSeverity(event.target.value)} disabled={loadingOptions || submitting}>{reportOptions?.severity_levels.map((option: CommunityReportOption) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
               <label><span>Description</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} placeholder="Describe what the village authority is observing…" disabled={submitting} /></label>
@@ -352,14 +294,8 @@ export default function VillageAuthorityPage({ riverCode }: Props) {
             </section>
           </div>
 
-          <section className="panel va-auth-boundary">
-            <ShieldCheck size={18} />
-            <div><span className="section-kicker">AUTHENTICATION BOUNDARY</span><h2>Demo selector → future authenticated identity</h2><p>Today the selected village ID is held by the browser. When Supabase Auth is wired, the backend should derive <code>village_id</code> from the authenticated <code>user_profiles</code> record, ignore arbitrary village selection from the client, and apply the same summary/report logic to that authenticated village only.</p></div>
-          </section>
         </>
-      ) : selectedVillageId ? null : (
-        <div className="panel va-empty"><MapPin size={18} /><span>Select a village to load the local authority workspace.</span></div>
-      )}
+      ) : null}
     </div>
   )
 }

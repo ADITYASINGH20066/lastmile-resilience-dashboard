@@ -1,6 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/api'
-
-type ApiEnvelope<T> = T
+import { apiRequest } from './session'
 
 export type River = {
   id: string
@@ -152,23 +150,6 @@ export type VillagesResponse = {
   items: Village[]
 }
 
-async function apiRequest<T>(path: string, options?: RequestInit): Promise<ApiEnvelope<T>> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options?.headers ?? {}),
-    },
-    ...options,
-  })
-
-  if (!response.ok) {
-    const body = await response.text()
-    throw new Error(body || `API request failed with ${response.status}`)
-  }
-
-  return response.json() as Promise<T>
-}
-
 export function getDashboardSummary() {
   return apiRequest<DashboardSummary>('/dashboard/summary')
 }
@@ -209,14 +190,46 @@ export function getConnectivitySummary(riverCode: string) {
   return apiRequest<ConnectivitySummary>(`/connectivity/summary?river_code=${encodeURIComponent(riverCode)}`)
 }
 
-export function startReplay(riverCode: string, payload: { station_code?: string; limit?: number; delay_seconds?: number }) {
-  return apiRequest<unknown>(`/demo/replay/${encodeURIComponent(riverCode)}`, {
+export function startReplay(riverCode: string) {
+  return apiRequest<{ steps: unknown[]; alert: Alert | null }>(`/demo/replay/${encodeURIComponent(riverCode)}`, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify({}),
   })
 }
 
+export function resetDemo() {
+  return apiRequest<{ status: string }>('/demo/reset', { method: 'POST' })
+}
 
+export function approveAlert(alertId: string, comments: string) {
+  return apiRequest<Alert>(`/alerts/${alertId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ comments: comments.trim() || null }),
+  })
+}
+
+// Dismissing a waiting alert or ending a sent warning needs a reason.
+export function decideAlert(alertId: string, action: 'dismiss' | 'close', reason: string) {
+  return apiRequest<Alert>(`/alerts/${alertId}/${action}`, {
+    method: 'POST',
+    body: JSON.stringify({ comments: reason.trim() }),
+  })
+}
+
+export type EndedWarning = { title: string; ended_at: string }
+
+export type AuditItem = {
+  id: string
+  kind: string
+  at: string
+  actor: string
+  title: string
+  detail: string
+}
+
+export function getAuditTrail() {
+  return apiRequest<{ items: AuditItem[] }>('/audit')
+}
 
 export type InboundHydroRecord = HydroReading & {
   station_code: string
@@ -375,14 +388,13 @@ export type VillageAuthorityDelivery = {
 }
 
 export type VillageAuthoritySummary = {
-  mode: 'demo' | 'authenticated'
-  demo_only: boolean
   village: Village
   basin: River
   station: Station | null
   latest_reading: HydroReading | null
   latest_evaluation: RuleEvaluation | null
   current_alert: Alert | null
+  ended_warning: EndedWarning | null
   alert_target: {
     alert_id: string
     target_status?: string | null
@@ -397,36 +409,40 @@ export type VillageAuthoritySummary = {
 
 
 export type CommunityMemberSummary = {
-  mode: 'demo' | 'authenticated'
-  demo_only: boolean
   village: Village
   basin: River
   station: Station | null
   latest_reading: HydroReading | null
   current_alert: Alert | null
+  ended_warning: EndedWarning | null
   impact: ImpactAssessment | null
   latest_delivery: VillageAuthorityDelivery | null
+  acknowledged_at: string | null
 }
 
-export function getCommunityMemberSummary(villageId: string) {
-  return apiRequest<CommunityMemberSummary>(
-    `/community-member/summary?village_id=${encodeURIComponent(villageId)}`,
-  )
+export function getCommunityMemberSummary() {
+  return apiRequest<CommunityMemberSummary>('/community-member/summary')
 }
 
-export function submitDemoCommunityReport(payload: {
-  village_id: string
+export function acknowledgeWarning(alertId: string) {
+  return apiRequest<{ acknowledged_at: string }>(`/community-member/alerts/${alertId}/acknowledge`, { method: 'POST' })
+}
+
+// The server takes the village from the signed-in account.
+export function submitCommunityReport(payload: {
   station_id: string
   report_type: string
   severity: string
   description?: string
-  latitude?: number | null
-  longitude?: number | null
 }) {
-  return apiRequest<{ report: CommunityReport; evaluation: unknown }>('/community-member/demo/reports', {
+  return apiRequest<{ report: CommunityReport; evaluation: unknown }>('/community/reports', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+export function verifyCommunityReport(reportId: string) {
+  return apiRequest<{ report: CommunityReport }>(`/community/reports/${reportId}/verify`, { method: 'POST' })
 }
 
 export type CommunityReportOption = {
@@ -440,29 +456,12 @@ export type CommunityReportOptions = {
   severity_levels: CommunityReportOption[]
 }
 
-export function getVillageAuthoritySummary(villageId: string, reportLimit = 12) {
-  return apiRequest<VillageAuthoritySummary>(
-    `/village-authority/summary?village_id=${encodeURIComponent(villageId)}&report_limit=${reportLimit}`,
-  )
+export function getVillageAuthoritySummary() {
+  return apiRequest<VillageAuthoritySummary>('/village-authority/summary')
 }
 
 export function getCommunityReportOptions() {
   return apiRequest<CommunityReportOptions>('/community/options')
-}
-
-export function submitDemoVillageReport(payload: {
-  village_id: string
-  station_id: string
-  report_type: string
-  severity: string
-  description?: string
-  latitude?: number | null
-  longitude?: number | null
-}) {
-  return apiRequest<{ report: CommunityReport; evaluation: unknown }>('/village-authority/demo/reports', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
 }
 
 export type AdminSummary = {

@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 
-from app.db.supabase import get_admin_client
+from app.auth.dependencies import get_current_user
+from app.db.supabase import first_row, get_admin_client
 
-router = APIRouter(prefix="/rivers", tags=["Rivers"])
+router = APIRouter(prefix="/rivers", tags=["Rivers"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("")
@@ -13,13 +14,10 @@ async def list_rivers():
 
 @router.get("/{river_code}/stations")
 async def list_stations(river_code: str):
-    basin = (
+    basin = first_row(
         get_admin_client().table("basins")
         .select("id,basin_code,basin_name,river_system")
         .eq("basin_code", river_code.upper())
-        .single()
-        .execute()
-        .data
     )
     if not basin:
         raise HTTPException(404, "River not found")
@@ -37,13 +35,10 @@ async def list_stations(river_code: str):
 
 @router.get("/{river_code}/villages")
 async def list_villages(river_code: str):
-    basin = (
+    basin = first_row(
         get_admin_client().table("basins")
         .select("id,basin_code,basin_name")
         .eq("basin_code", river_code.upper())
-        .single()
-        .execute()
-        .data
     )
     if not basin:
         raise HTTPException(404, "River not found")

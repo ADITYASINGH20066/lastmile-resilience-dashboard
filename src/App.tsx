@@ -12,7 +12,6 @@ import {
   Info,
   LocateFixed,
   Menu,
-  Radio,
   RefreshCw,
   Route,
   Send,
@@ -21,22 +20,30 @@ import {
   Siren,
   Smartphone,
   TowerControl,
-  Wifi,
   WifiOff,
   X,
 } from 'lucide-react'
 import {
+  approveAlert,
+  decideAlert,
   getAlert,
   getAlertImpact,
   getDashboardSummary,
   getVillages,
+  resetDemo,
+  startReplay,
   type Alert,
   type DashboardSummary,
   type ImpactAssessment,
   type Village,
 } from './api'
 import { RoleWorkspace, type RoleKey } from './roleWorkspaces'
+import AuditPage from './AuditPage'
 import ConnectivityPage from './ConnectivityPage'
+import RiverTrend from './RiverTrend'
+import { InboundDataPage } from './InboundDataPage'
+import { VillageDeliveryPage } from './VillageDeliveryPage'
+import { signOut, type CurrentUser } from './session'
 
 type RiverCode = 'TEESTA' | 'DESANG'
 type NetworkKey = 'internet' | 'cellular' | 'mesh'
@@ -58,6 +65,8 @@ type Zone = {
 }
 
 const DEFAULT_RIVER: RiverCode = 'DESANG'
+const POLL_MS = 15_000
+const CONTROL_TABS = ['Command view', 'Inbound data', 'Village delivery', 'Connectivity', 'Audit']
 
 // Keep the brand copy centralized so the exact Sentinel-X expansion from the pitch deck
 // can be inserted here later without touching the UI components.
@@ -65,12 +74,22 @@ const PRODUCT_NAME = 'SENTINEL-X'
 const PRODUCT_DESCRIPTOR = 'Resilient emergency warning & last-mile network'
 const TAGLINE = "When the network dies, the warning doesn't."
 
+function isWaiting(alert: Alert | null | undefined) {
+  return alert?.status === 'pending_approval' || alert?.status === 'draft'
+}
+
+// Alert titles are written by the rule engine and always name the river.
+function riverOf(alert: Alert): RiverCode {
+  return alert.title.toLowerCase().includes('teesta') ? 'TEESTA' : 'DESANG'
+}
+
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value))
 }
 
 function riskLabel(riskLevel: string | null | undefined) {
-  const normalized = (riskLevel ?? 'watch').toLowerCase()
+  if (!riskLevel) return 'NOT SCORED'
+  const normalized = riskLevel.toLowerCase()
   if (normalized === 'critical') return 'CRITICAL'
   if (normalized === 'high') return 'HIGH'
   if (normalized === 'warning') return 'WARNING'
@@ -171,60 +190,10 @@ function mergeImpact(zones: Zone[], impacts: ImpactAssessment[]) {
   })
 }
 
-function ControlRoomPanel({
-  section,
-  station,
-  reading,
-  latestEvaluation,
-  activeAlert,
-  dashboard,
-  zones,
-  networks,
-  totalPopulationAtRisk,
-  onReviewAlert,
-}: {
-  section: string
-  station: any
-  reading: any
-  latestEvaluation: any
-  activeAlert: Alert | null
-  dashboard: DashboardSummary | null
-  zones: Zone[]
-  networks: Record<NetworkKey, boolean>
-  totalPopulationAtRisk: number
-  onReviewAlert: () => void
-}) {
-  if (section === 'Inbound data') {
-    return <div className="control-subpage">
-      <section className="subpage-heading"><span className="section-kicker">CONTROL ROOM / INBOUND DATA</span><h1>Who sent what data</h1><p>Trace the operational inputs currently feeding the rule engine. Source identity is shown separately from the risk decision.</p></section>
-      <div className="control-card-grid">
-        <section className="panel control-card"><span className="section-kicker">HYDROLOGICAL SOURCE</span><h2>{station?.station_name ?? 'No station'}</h2><div className="data-row"><b>CWC</b><span>Historical / replayed station observation</span></div><div className="data-row"><b>Water level</b><span>{reading?.water_level_m != null ? `${Number(reading.water_level_m).toFixed(2)} m` : '—'}</span></div><div className="data-row"><b>Observed</b><span>{formatTime(reading?.observed_at)}</span></div></section>
-        <section className="panel control-card"><span className="section-kicker">SENSOR INPUT</span><h2>Field sensor channel</h2><div className="data-row"><b>Path</b><span>ESP32 / Wokwi → FastAPI → Supabase</span></div><div className="data-row"><b>Purpose</b><span>Independent sensor confirmation</span></div><div className="data-row"><b>Decision</b><span>{latestEvaluation?.sensor_score ?? '—'} / 10 sensor score</span></div></section>
-        <section className="panel control-card"><span className="section-kicker">COMMUNITY INPUT</span><h2>Local reports</h2><div className="data-row"><b>Path</b><span>Community app → reports API → rule engine</span></div><div className="data-row"><b>Current contribution</b><span>{latestEvaluation?.community_score ?? '0'} / 5</span></div><div className="data-row"><b>Verification</b><span>Verified reports contribute to scoring</span></div></section>
-        <section className="panel control-card"><span className="section-kicker">DECISION OUTPUT</span><h2>Rule engine</h2><div className="data-row"><b>Score</b><span>{latestEvaluation?.total_score ?? '—'} / 100</span></div><div className="data-row"><b>Risk</b><span>{latestEvaluation?.risk_level?.toUpperCase() ?? '—'}</span></div><div className="data-row"><b>Alert</b><span>{latestEvaluation?.alert_recommended ? 'Recommended' : 'Not recommended'}</span></div></section>
-      </div>
-    </div>
-  }
-
-  if (section === 'Village delivery') {
-    return <div className="control-subpage">
-      <section className="subpage-heading"><span className="section-kicker">CONTROL ROOM / VILLAGE DELIVERY</span><h1>Who receives what</h1><p>One operational view of the warning package, affected village, delivery path and current last-mile state.</p></section>
-      <section className="panel delivery-board">
-        <div className="delivery-board-head"><span>VILLAGE</span><span>RISK / ETA</span><span>POPULATION</span><span>WARNING PACKAGE</span><span>PATH</span></div>
-        {zones.length ? zones.map((zone) => <div className="delivery-board-row" key={zone.id}><div><b>{zone.name}</b><small>Downstream #{zone.downstreamOrder ?? '—'}</small></div><div><strong className={'risk-pill '+zone.risk.toLowerCase()}>{zone.risk}</strong><small>{formatEta(zone.eta)}</small></div><div>{formatNumber(zone.population)}</div><div><b>{activeAlert?.title ?? 'No active public warning'}</b><small>{activeAlert ? 'Pending human authorization' : 'Monitoring only'}</small></div><div><b>{networks.internet ? 'Internet' : networks.cellular ? 'Cellular' : networks.mesh ? 'Offline relay' : 'Unavailable'}</b><small>{zone.coverage}% simulated delivery</small></div></div>) : <div className="empty-state">No village assessment loaded.</div>}
-      </section>
-      <section className="panel visibility-card"><div className="panel-head compact"><div><span className="section-kicker">ROLE VISIBILITY</span><h2>What each role is shown</h2></div></div><div className="visibility-grid"><div><b>Control Room</b><span>All operational data, inbound evidence, impact and delivery state.</span></div><div><b>Disaster Authority</b><span>Regional risk, population at risk and authorization readiness.</span></div><div><b>Village Authority</b><span>Only the local warning, village conditions and local reporting tools.</span></div><div><b>Community Member</b><span>Actionable warning, ETA, acknowledgement and local reporting.</span></div><div><b>System Admin</b><span>Platform health, integrations and authorization directory.</span></div></div></section>
-    </div>
-  }
-
-  if (section === 'Connectivity') {
-    return <div className="control-subpage"><section className="subpage-heading"><span className="section-kicker">CONTROL ROOM / CONNECTIVITY</span><h1>Last-mile network state</h1><p>Monitor the available communication paths and the fallback route used when infrastructure fails.</p></section><div className="connectivity-grid">{[['Internet / cloud', networks.internet, 'Primary backend path'],['Cellular towers', networks.cellular, 'Carrier delivery path'],['Offline mesh', networks.mesh, 'Phone-to-phone fallback']].map(([label, active, detail]) => <section className="panel connectivity-card" key={label as string}><div className="connectivity-icon">{active ? <Wifi size={20}/> : <WifiOff size={20}/>}</div><b>{label as string}</b><span>{detail as string}</span><strong>{active ? 'AVAILABLE' : 'OFFLINE'}</strong></section>)}</div><section className="panel control-note"><Radio size={16}/><span>The network twin controls remain simulation controls in this prototype; they do not represent a live physical LoRa link.</span></section></div>
-  }
-
-  return <div className="control-subpage"><section className="subpage-heading"><span className="section-kicker">CONTROL ROOM / AUDIT</span><h1>Operational activity</h1><p>Review the current decision chain without changing alert state from the dashboard.</p></section><div className="audit-list"><div><span>01</span><b>Hazard observation</b><small>{station?.station_name ?? 'Station'} · {formatTime(reading?.observed_at)}</small></div><div><span>02</span><b>Rule evaluation</b><small>{latestEvaluation?.total_score ?? '—'}/100 · {latestEvaluation?.risk_level ?? '—'}</small></div><div><span>03</span><b>Impact assessment</b><small>{zones.length} villages · {formatNumber(totalPopulationAtRisk)} people at risk</small></div><div><span>04</span><b>Alert gate</b><small>{activeAlert ? `${activeAlert.priority ?? 'P3'} · ${activeAlert.status.replaceAll('_',' ')}` : 'No active alert'}</small></div></div><section className="panel control-note"><ShieldCheck size={16}/><span>Approval remains a protected backend action. This workspace only exposes the review package until Supabase Auth is wired.</span>{activeAlert && <button className="outline-btn" onClick={onReviewAlert}>Review alert</button>}</section></div>
-}
-
-function App() {
+function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
+  const selectedRole: RoleKey = user.role
+  // Village-level roles load their own scoped data and may not read basin-wide records.
+  const operational = selectedRole === 'control_room' || selectedRole === 'disaster_authority'
   const [riverCode, setRiverCode] = useState<RiverCode>(DEFAULT_RIVER)
   const [villages, setVillages] = useState<Village[]>([])
   const [zones, setZones] = useState<Zone[]>([])
@@ -234,24 +203,30 @@ function App() {
   const [tick, setTick] = useState(0)
   const [networks, setNetworks] = useState<Record<NetworkKey, boolean>>({ internet: true, cellular: true, mesh: false })
   const [activeTab, setActiveTab] = useState('Command view')
-  const [selectedRole, setSelectedRole] = useState<RoleKey>('control_room')
+  const [refreshToken, setRefreshToken] = useState(0)
+  const [approvalComment, setApprovalComment] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [notificationState, setNotificationState] = useState<'idle' | 'sent' | 'blocked'>('idle')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(operational)
   const [impactLoading, setImpactLoading] = useState(false)
   const [error, setError] = useState('')
   const [impactError, setImpactError] = useState('')
   const [selectedVillageId, setSelectedVillageId] = useState<string | null>(null)
   const [alertModalOpen, setAlertModalOpen] = useState(false)
-  const [alertDetail, setAlertDetail] = useState<Alert | null>(null)
+  const [openedAlert, setOpenedAlert] = useState<Alert | null>(null)
   const [alertTargets, setAlertTargets] = useState<unknown[]>([])
   const [alertDeliveries, setAlertDeliveries] = useState<unknown[]>([])
+  const [syncedAt, setSyncedAt] = useState<Date | null>(null)
+  const [connectionLost, setConnectionLost] = useState(false)
 
   useEffect(() => {
+    if (!operational) return
     let cancelled = false
 
     async function loadDashboard() {
-      setLoading(true)
       setError('')
       setImpactAssessments([])
       setImpactError('')
@@ -266,6 +241,8 @@ function App() {
         if (cancelled) return
 
         setDashboard(summary)
+        setSyncedAt(new Date())
+        setConnectionLost(false)
         setVillages(villageResponse.items)
 
         const stationForRiver = summary.stations.find((entry) => {
@@ -291,7 +268,37 @@ function App() {
 
     void loadDashboard()
     return () => { cancelled = true }
-  }, [riverCode])
+  }, [riverCode, refreshToken, operational])
+
+  // New alerts must appear without anyone pressing refresh. Only the summary is
+  // replaced, so the selected village and an open review stay as they are.
+  useEffect(() => {
+    if (!operational) return
+    let cancelled = false
+    const timer = window.setInterval(async () => {
+      try {
+        const summary = await getDashboardSummary()
+        if (cancelled) return
+        setDashboard(summary)
+        setSyncedAt(new Date())
+        setConnectionLost(false)
+        setError('')
+      } catch {
+        if (!cancelled) setConnectionLost(true)
+      }
+    }, POLL_MS)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [riverCode, refreshToken, operational])
+
+  // If the risk rises while the review is open, the approver sees the new priority.
+  const alertDetail = dashboard?.active_alerts.find((alert) => alert.id === openedAlert?.id) ?? openedAlert
+
+  const waitingCount = dashboard?.active_alerts.filter(isWaiting).length ?? 0
+  useEffect(() => {
+    const title = document.title
+    if (waitingCount) document.title = `(${waitingCount}) Approval needed — ${PRODUCT_NAME}`
+    return () => { document.title = title }
+  }, [waitingCount])
 
   const stationSnapshot = useMemo(() => {
     if (!dashboard) return null
@@ -330,7 +337,8 @@ function App() {
 
     const alertId = activeAlert.id
     let cancelled = false
-    setImpactLoading(true)
+    // Keep the table on screen while a background update runs.
+    setImpactLoading(impactAssessments.length === 0)
     setImpactError('')
 
     async function loadImpact() {
@@ -349,7 +357,7 @@ function App() {
 
     void loadImpact()
     return () => { cancelled = true }
-  }, [activeAlert?.id])
+  }, [activeAlert?.id, dashboard])
 
   useEffect(() => {
     if (!villages.length) {
@@ -369,8 +377,10 @@ function App() {
   const station = stationSnapshot?.station
   const reading = stationSnapshot?.latest_reading
   const priority = activeAlert?.priority ?? latestEvaluation?.alert_priority ?? 'P3'
-  const alertTitle = activeAlert?.title ?? (latestEvaluation?.alert_recommended ? 'Alert recommended — pending approval' : 'No active public alert')
-  const backendAlertStatus = activeAlert?.status?.replaceAll('_', ' ') ?? (latestEvaluation?.alert_recommended ? 'pending approval' : 'standby')
+  const alertTitle = activeAlert?.title ?? 'No open alert'
+  const backendAlertStatus = activeAlert?.status?.replaceAll('_', ' ') ?? 'standby'
+  // Both rivers, so an alert on the one not being viewed is never missed.
+  const waitingAlerts = dashboard?.active_alerts.filter(isWaiting) ?? []
   const alertStatus = backendAlertStatus
   const hasAlert = Boolean(activeAlert || latestEvaluation?.alert_recommended)
 
@@ -411,50 +421,74 @@ function App() {
   const dataMode = String(reading?.data_mode ?? 'historical').toLowerCase()
   const dataModeLabel = dataMode === 'replay' ? 'HISTORICAL DATA REPLAY' : dataMode === 'live' ? 'LIVE DATA' : 'HISTORICAL DATA'
 
-  function resetScenario() {
-    setStarted(false)
-    setNetworks({ internet: true, cellular: true, mesh: false })
-    setZones((current) => current.map((zone) => ({ ...zone, coverage: 0, status: 'unreached' })))
-    setTick(0)
-    setSelectedVillageId(null)
+  function openTab(tab: string) {
+    setActiveTab(tab)
+    setNotice('')
+    setActionError('')
   }
 
-  function simulateFailure() {
-    setNetworks({ internet: false, cellular: false, mesh: true })
-    setStarted(true)
-    setZones((current) => current.map((zone, index) => ({
-      ...zone,
-      coverage: index === 0 ? 35 : Math.max(0, zone.coverage - 4),
-      status: index === 0 ? 'relaying' : 'at risk',
-    })))
+  function refreshData() {
+    setRefreshToken((value) => value + 1)
   }
 
-  function advanceMesh() {
-    setNetworks((current) => ({ ...current, mesh: true }))
-    setStarted(true)
-    setTick((value) => value + 1)
-    setZones((current) => current.map((zone, index) => {
-      const increment = index === 0 ? 21 : index === 1 ? 16 : 10
-      const nextCoverage = Math.min(100, zone.coverage + increment)
-      return {
-        ...zone,
-        coverage: nextCoverage,
-        status: nextCoverage >= 80 ? 'reached' : nextCoverage > 0 ? 'relaying' : 'unreached',
-      }
-    }))
-  }
-
-  function toggleNetwork(key: NetworkKey) {
-    setNetworks((current) => ({ ...current, [key]: !current[key] }))
-  }
-
-  async function openAlertReview() {
-    if (!activeAlert?.id) return
+  async function runAction(action: () => Promise<string>) {
+    setActionBusy(true)
+    setActionError('')
+    setNotice('')
     try {
-      const details = await getAlert(activeAlert.id)
-      setAlertDetail(details.alert)
+      setNotice(await action())
+      refreshData()
+      return true
+    } catch (failure) {
+      setActionError(failure instanceof Error ? failure.message : 'The action failed')
+      return false
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  function replayHistory() {
+    void runAction(async () => {
+      const result = await startReplay(riverCode)
+      return `Replayed ${result.steps.length} historical readings. ${result.alert ? `Alert ${result.alert.status.replaceAll('_', ' ')}.` : 'No alert was recommended.'}`
+    })
+  }
+
+  function resetDemoData() {
+    void runAction(async () => {
+      await resetDemo()
+      return 'Demo data restored to its starting state.'
+    })
+  }
+
+  async function approveCurrentAlert() {
+    if (!alertDetail) return
+    const approved = await runAction(async () => {
+      await approveAlert(alertDetail.id, approvalComment)
+      return 'Warning approved and dispatched (simulated channels).'
+    })
+    if (approved) setAlertModalOpen(false)
+  }
+
+  async function decideCurrentAlert(action: 'dismiss' | 'close') {
+    if (!alertDetail) return
+    const done = await runAction(async () => {
+      await decideAlert(alertDetail.id, action, approvalComment)
+      return action === 'dismiss' ? 'Alert dismissed. Nothing was sent.' : 'Warning ended. The villages now see that it is over.'
+    })
+    if (done) setAlertModalOpen(false)
+  }
+
+  async function openAlertReview(alert: Alert | null = activeAlert) {
+    if (!alert) return
+    try {
+      if (riverOf(alert) !== riverCode) setRiverCode(riverOf(alert))
+      const details = await getAlert(alert.id)
+      setOpenedAlert(details.alert)
       setAlertTargets(details.targets)
       setAlertDeliveries(details.deliveries)
+      setApprovalComment('')
+      setActionError('')
       setAlertModalOpen(true)
     } catch (loadError) {
       setImpactError(loadError instanceof Error ? loadError.message : 'Unable to load alert details')
@@ -495,11 +529,8 @@ function App() {
     admin: 'System Admin',
   }
 
-  function handleRoleChange(nextRole: RoleKey) {
-    setSelectedRole(nextRole)
-    setActiveTab('Command view')
-    setMenuOpen(false)
-  }
+  const awaitingApproval = isWaiting(alertDetail)
+  const reasonMissing = !approvalComment.trim()
 
   if (loading) {
     return <div className="app-shell"><main className="content"><div className="panel loading-card"><span className="pulse-dot" /> Connecting to {PRODUCT_NAME} command services…</div></main></div>
@@ -515,13 +546,13 @@ function App() {
         </div>
         {selectedRole === 'control_room' ? (
           <nav className="control-nav" aria-label="Control Room workspace">
-            {['Command view', 'Inbound data', 'Village delivery', 'Connectivity'].map((item) => (
-              <button className={activeTab === item ? 'nav-link active' : 'nav-link'} key={item} onClick={() => setActiveTab(item)}>{item}</button>
+            {CONTROL_TABS.map((item) => (
+              <button className={activeTab === item ? 'nav-link active' : 'nav-link'} key={item} onClick={() => openTab(item)}>{item}</button>
             ))}
           </nav>
         ) : <div className="role-header-spacer" />}
         <div className="top-actions">
-          <span className="live-pill"><span className="pulse-dot" /> BACKEND CONNECTED</span>
+          {demoMode && <span className="live-pill"><span className="pulse-dot" /> DEMO DATA</span>}
           {selectedRole === 'disaster_authority' && (
             <label className="role-switcher">
               <span>ACTIVE BASIN</span>
@@ -539,20 +570,18 @@ function App() {
               </select>
             </label>
           )}
-          <button className="icon-btn mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu"><Menu size={18} /></button>
-          <label className="role-switcher">
-            <span>DEMO ROLE</span>
-            <select value={selectedRole} onChange={(event) => handleRoleChange(event.target.value as RoleKey)} aria-label="Select demo role">
-              {(['control_room', 'disaster_authority', 'village_authority', 'community_member'] as RoleKey[]).map((key) => <option key={key} value={key}>{roleLabel[key]}</option>)}
-            </select>
-          </label>
+          {operational && <button className="icon-btn mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu"><Menu size={18} /></button>}
+          <div className="account">
+            <span><b>{user.full_name ?? user.email ?? 'Signed in'}</b><small>{roleLabel[selectedRole]}</small></span>
+            <button className="outline-btn" onClick={signOut}>Sign out</button>
+          </div>
         </div>
       </header>
 
       {menuOpen && (
         <div className="mobile-nav">
-          {selectedRole === 'control_room' && ['Command view', 'Inbound data', 'Village delivery', 'Connectivity'].map((item) => (
-            <button key={item} className={activeTab === item ? 'selected' : ''} onClick={() => { setActiveTab(item); setMenuOpen(false) }}>{item}</button>
+          {selectedRole === 'control_room' && CONTROL_TABS.map((item) => (
+            <button key={item} className={activeTab === item ? 'selected' : ''} onClick={() => { openTab(item); setMenuOpen(false) }}>{item}</button>
           ))}
           {selectedRole === 'disaster_authority' && (
             <div className="mobile-role-list">
@@ -561,14 +590,23 @@ function App() {
               <button className={riverCode === 'DESANG' ? 'selected' : ''} onClick={() => { setRiverCode('DESANG'); setMenuOpen(false) }}>Desang / Nanglamoraghat</button>
             </div>
           )}
-          <div className="mobile-role-list">
-            <span>DEMO ROLE</span>
-            {(['control_room', 'disaster_authority', 'village_authority', 'community_member'] as RoleKey[]).map((key) => <button className={selectedRole === key ? 'selected' : ''} key={key} onClick={() => handleRoleChange(key)}>{roleLabel[key]}</button>)}
-          </div>
         </div>
       )}
 
       <main className="content">
+        {connectionLost && (
+          <div className="panel error-banner" role="alert"><AlertTriangle size={16} /> Connection lost. Showing data from {syncedAt ? formatTime(syncedAt.toISOString()) : 'earlier'}; still trying to reconnect.</div>
+        )}
+        {waitingAlerts.map((alert) => (
+          <div className="panel waiting-banner" role="alert" key={alert.id}>
+            <Siren size={18} />
+            <div><b>{alert.priority ?? 'P3'} warning waiting for a decision</b><span>{alert.title} · raised {formatTime(alert.created_at)} · nothing is sent until someone approves it</span></div>
+            <button className="primary-btn" onClick={() => { void openAlertReview(alert) }}>Review</button>
+          </div>
+        ))}
+        {notice && <div className="panel notice-banner" role="status"><CheckCircle2 size={16} /> {notice}</div>}
+        {actionError && !alertModalOpen && <div className="panel error-banner" role="alert"><AlertTriangle size={16} /> {actionError}</div>}
+        {selectedRole === 'disaster_authority' && error && <div className="panel error-banner" role="alert"><AlertTriangle size={16} /> {error}</div>}
         {selectedRole !== 'control_room' ? (
           <RoleWorkspace
             role={selectedRole}
@@ -600,7 +638,9 @@ function App() {
               <option value="TEESTA">Teesta / CWC Melli</option>
               <option value="DESANG">Desang / CWC Nanglamoraghat</option>
             </select>
-            <button className="refresh" onClick={resetScenario} title="Reset delivery simulation"><RefreshCw size={17} /></button>
+            <button className="refresh" onClick={refreshData} title="Refresh data" aria-label="Refresh data"><RefreshCw size={17} /></button>
+            <button className="outline-btn" onClick={replayHistory} disabled={actionBusy}>{actionBusy ? 'Working…' : 'Replay history'}</button>
+            {demoMode && <button className="outline-btn" onClick={resetDemoData} disabled={actionBusy}>Reset demo</button>}
           </div>
         </section>
 
@@ -674,6 +714,7 @@ function App() {
                 <div><small>HFL</small><b>{station?.highest_flood_level_m != null ? `${Number(station.highest_flood_level_m).toFixed(2)} m` : '—'}</b></div>
               </div>
               <div className="hazard-foot"><span>Rise rate <b>{reading?.water_level_rate_m_hr != null ? `${Number(reading.water_level_rate_m_hr).toFixed(2)} m/hr` : '—'}</b></span><span>Observed <b>{formatTime(reading?.observed_at)}</b></span></div>
+              <RiverTrend key={station?.station_code} station={station} latestReadingId={reading?.id} />
             </div>
 
             <div className="panel alert-card">
@@ -690,9 +731,9 @@ function App() {
                 <span><b>{latestEvaluation?.total_score ?? '—'}</b> risk score</span>
               </div>
               {activeAlert ? (
-                <button className="primary-btn" onClick={openAlertReview}><ShieldCheck size={16} /> Review alert & impact <ArrowRight size={15} /></button>
+                <button className="primary-btn" onClick={() => { void openAlertReview() }}><ShieldCheck size={16} /> Review alert & impact <ArrowRight size={15} /></button>
               ) : (
-                <div className="approval-note"><Info size={15} /><span>{latestEvaluation?.alert_recommended ? 'An alert is recommended. Human approval is required before public dispatch.' : 'No public alert is currently recommended.'}</span></div>
+                <div className="approval-note"><Info size={15} /><span>{latestEvaluation?.alert_recommended ? 'The latest score is high, but its alert was dismissed or ended. A higher score raises a new one.' : 'No public alert is currently recommended.'}</span></div>
               )}
             </div>
           </aside>
@@ -741,13 +782,16 @@ function App() {
           </section>
         )}
 
-        </> : activeTab === 'Connectivity' ? <ConnectivityPage riverCode={riverCode} onRiverChange={(nextRiver) => { setRiverCode(nextRiver); setTick(0); setStarted(false) }} /> : <ControlRoomPanel section={activeTab} station={station} reading={reading} latestEvaluation={latestEvaluation} activeAlert={activeAlert} dashboard={dashboard} zones={zones} networks={networks} totalPopulationAtRisk={totalPopulationAtRisk} onReviewAlert={() => { void openAlertReview() }} />
+        </> : activeTab === 'Connectivity' ? <ConnectivityPage riverCode={riverCode} onRiverChange={(nextRiver) => { setRiverCode(nextRiver); setTick(0); setStarted(false) }} />
+          : activeTab === 'Inbound data' ? <InboundDataPage riverCode={riverCode} onRiverChange={setRiverCode} onRefresh={refreshData} refreshToken={refreshToken} />
+          : activeTab === 'Village delivery' ? <VillageDeliveryPage riverCode={riverCode} onRiverChange={setRiverCode} onRefresh={refreshData} refreshToken={refreshToken} />
+          : <AuditPage />
         )}
       </main>
 
       <footer>
-        <span><span className="pulse-dot" /> Last sync {formatTime(latestEvaluation?.evaluated_at ?? reading?.observed_at)} IST</span>
-        <span>{PRODUCT_NAME} <span className="footer-divider" /> {roleLabel[selectedRole]} workspace <span className="footer-divider" /> v0.2 / field test</span>
+        <span><span className="pulse-dot" /> {operational ? `Updated ${formatTime(syncedAt?.toISOString())} · refreshes every 15 seconds` : 'Refreshes every 30 seconds'}</span>
+        <span>{PRODUCT_NAME} <span className="footer-divider" /> {roleLabel[selectedRole]} workspace <span className="footer-divider" /> {demoMode ? 'demo data' : 'v1.0'}</span>
       </footer>
 
       {alertModalOpen && (
@@ -760,16 +804,16 @@ function App() {
 
             <div className="modal-severity">
               <div className="alert-symbol"><AlertTriangle size={19} /></div>
-              <div><b>{alertDetail?.priority ?? priority} / {alertDetail?.severity ?? 'Severe'}</b><span>Status: {alertStatus}</span></div>
+              <div><b>{alertDetail?.priority ?? priority} / {alertDetail?.severity ?? 'Severe'}</b><span>Status: {alertDetail?.status.replaceAll('_', ' ') ?? alertStatus}</span></div>
             </div>
             <div className="approval-timeline">
               <div className="timeline-step complete"><span>01</span><b>Detected</b><small>Evidence evaluated</small></div>
               <div className="timeline-line active" />
               <div className="timeline-step complete"><span>02</span><b>Recommended</b><small>Rule engine threshold met</small></div>
               <div className="timeline-line active" />
-              <div className="timeline-step current"><span>03</span><b>Approval</b><small>Authenticated human required</small></div>
-              <div className="timeline-line" />
-              <div className="timeline-step"><span>04</span><b>Dispatch</b><small>Blocked until authorization</small></div>
+              <div className={'timeline-step ' + (awaitingApproval ? 'current' : 'complete')}><span>03</span><b>Approval</b><small>{awaitingApproval ? 'Your decision' : 'Recorded'}</small></div>
+              <div className={'timeline-line ' + (awaitingApproval ? '' : 'active')} />
+              <div className={'timeline-step ' + (awaitingApproval ? '' : 'complete')}><span>04</span><b>Dispatch</b><small>{awaitingApproval ? 'Blocked until authorization' : 'Simulated channels'}</small></div>
             </div>
 
             <div className="modal-copy">{alertDetail?.description ?? latestEvaluation?.reasons?.join(' · ') ?? 'No extended alert description available.'}</div>
@@ -779,15 +823,31 @@ function App() {
               <div><small>Affected villages</small><b>{impactAssessments.length || alertTargets.length}</b></div>
               <div><small>Population at risk</small><b>{formatNumber(totalPopulationAtRisk)}</b></div>
               <div><small>Deliveries recorded</small><b>{alertDeliveries.length}</b></div>
-              <div><small>Approval</small><b>Authenticated user required</b></div>
+              <div><small>Approval</small><b>{awaitingApproval ? 'Waiting' : 'Recorded'}</b></div>
             </div>
 
-            <div className="approval-action-panel">
-              <div><b>Authorization is not enabled yet</b><span>This review package is available to the appropriate role, but Supabase Auth and the protected approval API are the next phase. No alert status is changed here.</span></div>
-            </div>
-
-            <div className="approval-note"><ShieldCheck size={16} /><span>Only an authenticated authorized role can approve a public warning. Community members and village users can receive/report; they do not authorize public dispatch.</span></div>
-            <button className="primary-btn modal-close" onClick={() => setAlertModalOpen(false)}><CheckCircle2 size={16} /> Close review</button>
+            {awaitingApproval ? (
+              <div className="approval-action-panel">
+                <div><b>Approve this public warning?</b><span>It goes to every assessed village at once. Dispatch is simulated: no real SMS, call or siren is triggered.</span></div>
+                <label className="approval-comment"><span>Comment for the audit trail (needed to dismiss)</span><textarea rows={2} maxLength={1000} value={approvalComment} onChange={(event) => setApprovalComment(event.target.value)} /></label>
+                {actionError && <div className="login-error" role="alert"><AlertTriangle size={16} /> {actionError}</div>}
+                <div className="approval-actions three">
+                  <button className="outline-btn" onClick={() => setAlertModalOpen(false)}>Not now</button>
+                  <button className="outline-btn" disabled={actionBusy || reasonMissing} title={reasonMissing ? 'Write a comment first' : undefined} onClick={() => void decideCurrentAlert('dismiss')}>Dismiss alert</button>
+                  <button className="primary-btn" disabled={actionBusy} onClick={() => void approveCurrentAlert()}><Send size={16} /> {actionBusy ? 'Dispatching…' : 'Approve and dispatch'}</button>
+                </div>
+              </div>
+            ) : (
+              <div className="approval-action-panel end-warning">
+                <div><b>Is the danger over?</b><span>Ending the warning tells the villages it is over. If the river becomes dangerous again, a new alert is raised.</span></div>
+                <label className="approval-comment"><span>Reason for the audit trail (needed to end the warning)</span><textarea rows={2} maxLength={1000} value={approvalComment} onChange={(event) => setApprovalComment(event.target.value)} /></label>
+                {actionError && <div className="login-error" role="alert"><AlertTriangle size={16} /> {actionError}</div>}
+                <div className="approval-actions">
+                  <button className="outline-btn" disabled={actionBusy || reasonMissing} title={reasonMissing ? 'Write a reason first' : undefined} onClick={() => void decideCurrentAlert('close')}>End warning</button>
+                  <button className="primary-btn" onClick={() => setAlertModalOpen(false)}><CheckCircle2 size={16} /> Close review</button>
+                </div>
+              </div>
+            )}
           </section>
         </div>
       )}

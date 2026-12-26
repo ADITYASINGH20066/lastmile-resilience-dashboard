@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.auth.dependencies import require_roles
-from app.db.supabase import get_admin_client
+from app.auth.dependencies import assigned_village, get_current_user, require_roles
+from app.db.supabase import first_row, get_admin_client
 from app.schemas import CommunityReportCreate
 from app.services.rule_engine import evaluate_community_report
 
@@ -13,7 +14,8 @@ router = APIRouter(prefix="/community", tags=["Community"])
 
 
 @router.get("/options")
-async def report_options():
+async def report_options(user: dict = Depends(get_current_user)):
+    del user
     return {
         "rivers": [
             {"code": "TEESTA", "name": "Teesta"},
@@ -55,64 +57,34 @@ async def create_report(
 ):
     admin = get_admin_client()
 
-    station = (
-        admin.table("hydro_stations")
-        .select("id,basin_id,station_name,river_name")
-        .eq("id", str(payload.station_id))
-        .maybe_single()
-        .execute()
-        .data
-    )
-
-    if not station:
-        raise HTTPException(
-            status_code=404,
-            detail="Selected station not found",
-        )
-
-    if user["role"] == "village_authority":
-        if not user.get("village_id"):
-            raise HTTPException(
-                status_code=403,
-                detail="Village Authority account is not assigned to a village",
-            )
-        if payload.village_id and str(payload.village_id) != str(user["village_id"]):
-            raise HTTPException(
-                status_code=403,
-                detail="Village Authority may submit reports only for its assigned village",
-            )
-        village_id = str(user["village_id"])
+    if user["role"] in {"village_authority", "community_member"}:
+        village_id = assigned_village(user)
+        if payload.village_id and str(payload.village_id) != village_id:
+            raise HTTPException(403, "You can submit reports only for your assigned village")
+    elif payload.village_id:
+        village_id = str(payload.village_id)
     else:
-        village_id = (
-            str(payload.village_id)
-            if payload.village_id
-            else user.get("village_id")
-        )
+        raise HTTPException(400, "village_id is required for this report")
 
-        if (
-            user["role"] == "community_member"
-            and user.get("village_id")
-            and village_id != user["village_id"]
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Community members may submit reports only "
-                    "for their registered village"
-                ),
-            )
+    village = first_row(
+        admin.table("villages").select("id,basin_id,latitude,longitude").eq("id", village_id)
+    )
+    if not village:
+        raise HTTPException(404, "Village not found")
 
-    if not village_id:
-        raise HTTPException(
-            status_code=400,
-            detail="village_id is required for this report",
-        )
+    station = first_row(
+        admin.table("hydro_stations").select("id,basin_id").eq("id", str(payload.station_id))
+    )
+    if not station:
+        raise HTTPException(404, "Selected station not found")
+    if str(station["basin_id"]) != str(village["basin_id"]):
+        raise HTTPException(400, "Station does not belong to the village's basin")
 
     now = datetime.now(timezone.utc).isoformat()
 
     report_code = (
         f"CR-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-"
-        f"{str(user['id'])[:8]}"
+        f"{uuid4().hex[:8].upper()}"
     )
 
     report_response = (
@@ -123,8 +95,8 @@ async def create_report(
                 "village_id": village_id,
                 "station_id": str(payload.station_id),
                 "submitted_at": now,
-                "latitude": payload.latitude,
-                "longitude": payload.longitude,
+                "latitude": payload.latitude if payload.latitude is not None else village.get("latitude"),
+                "longitude": payload.longitude if payload.longitude is not None else village.get("longitude"),
                 "report_type": payload.report_type,
                 "description": payload.description,
                 "severity": payload.severity,
@@ -150,6 +122,40 @@ async def create_report(
         "report": row,
         "evaluation": evaluation,
     }
+
+
+@router.post("/reports/{report_id}/verify")
+async def verify_report(
+    report_id: UUID,
+    user: dict = Depends(require_roles("village_authority", "control_room", "admin")),
+):
+    """Confirm a report. Only verified reports count towards the risk score."""
+    admin = get_admin_client()
+    report = first_row(admin.table("community_reports").select("*").eq("id", str(report_id)))
+    if not report or (
+        user["role"] == "village_authority" and str(report.get("village_id")) != assigned_village(user)
+    ):
+        raise HTTPException(404, "Report not found")
+
+    metadata = {
+        **(report.get("metadata") or {}),
+        "verified_by": user["id"],
+        "verified_at": datetime.now(timezone.utc).isoformat(),
+    }
+    rows = (
+        admin.table("community_reports")
+        .update({"verification_status": "verified", "metadata": metadata})
+        .eq("id", str(report_id))
+        .eq("verification_status", "pending")
+        .select("*")
+        .execute()
+        .data
+    )
+    if not rows:
+        raise HTTPException(409, "This report has already been reviewed")
+
+    evaluation = evaluate_community_report(rows[0]) if rows[0].get("station_id") else None
+    return {"report": rows[0], "evaluation": evaluation}
 
 
 @router.get("/reports/recent")

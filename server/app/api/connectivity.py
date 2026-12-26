@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import get_admin_client
 
 router = APIRouter(prefix="/connectivity", tags=["Connectivity"])
@@ -53,7 +54,8 @@ def _route_from_rows(rows: list[dict]) -> str | None:
 
 
 @router.get("/summary")
-async def summary(river_code: str):
+async def summary(river_code: str, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    del user
     admin = get_admin_client()
     code = river_code.upper()
 

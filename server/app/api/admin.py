@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.auth.dependencies import require_roles
 from app.db.supabase import get_admin_client
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -47,7 +48,8 @@ def _latest(table: str, timestamp_column: str, columns: str, errors: list[str]) 
 
 
 @router.get("/summary")
-async def summary():
+async def summary(user: dict = Depends(require_roles("admin"))):
+    del user
     admin = get_admin_client()
     errors: list[str] = []
 

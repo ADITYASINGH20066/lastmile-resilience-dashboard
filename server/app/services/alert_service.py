@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from app.db.supabase import get_admin_client
+from app.db.supabase import first_row, get_admin_client
 from app.services.impact_engine import build_impact_assessment
 
 
@@ -65,13 +65,15 @@ async def approve_alert(
             }
         )
         .eq("id", str(alert_id))
+        # Claim it atomically, so two approvers cannot dispatch the alert twice.
+        .in_("status", ["draft", "pending_approval"])
         .select("*")
         .execute()
     )
 
     if not updated_response.data:
         raise ValueError(
-            "Failed to update alert approval status"
+            "This alert was already approved by someone else"
         )
 
     updated_alert = updated_response.data[0]
@@ -111,6 +113,71 @@ async def approve_alert(
         return refreshed_rows[0]
 
     return updated_alert
+
+
+def _decide(alert_id: UUID, user: dict, allowed: list[str], action: str, comments: str) -> dict:
+    """Move an alert out of one of the allowed statuses and record who did it."""
+    admin = get_admin_client()
+    alert = first_row(admin.table("alerts").select("*").eq("id", str(alert_id)))
+    if not alert:
+        raise LookupError("Alert not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    updated = (
+        admin.table("alerts")
+        .update({
+            "status": action,
+            "cap_payload": {**(alert.get("cap_payload") or {}), f"{action}_at": now},
+        })
+        .eq("id", str(alert_id))
+        # Checked by the database, so two people cannot decide differently.
+        .in_("status", allowed)
+        .execute()
+        .data
+    )
+    if not updated:
+        raise ValueError(f"This alert is already {alert['status'].replace('_', ' ')}")
+
+    admin.table("alert_approvals").insert(
+        {"alert_id": str(alert_id), "user_id": user["id"], "action": action, "comments": comments}
+    ).execute()
+    return updated[0]
+
+
+def dismiss_alert(alert_id: UUID, user: dict, reason: str) -> dict:
+    """Turn down a waiting alert. Nothing is sent to any village."""
+    return _decide(alert_id, user, ["draft", "pending_approval"], "dismissed", reason)
+
+
+def close_alert(alert_id: UUID, user: dict, reason: str) -> dict:
+    """End a warning that was sent. A later dangerous reading starts a new event."""
+    alert = _decide(alert_id, user, ["approved", "dispatching", "active"], "closed", reason)
+    if alert.get("event_id"):
+        get_admin_client().table("events").update({"status": "closed"}).eq("id", alert["event_id"]).execute()
+    return alert
+
+
+def recently_ended_warning(alert_ids: list[str]) -> dict | None:
+    """The last warning ended within a day, so villages are told it is over."""
+    if not alert_ids:
+        return None
+    rows = (
+        get_admin_client()
+        .table("alerts")
+        .select("id,title,cap_payload")
+        .in_("id", alert_ids)
+        .eq("status", "closed")
+        .execute()
+        .data
+        or []
+    )
+    ended = [(str((row.get("cap_payload") or {}).get("closed_at") or ""), row) for row in rows]
+    if not ended:
+        return None
+    ended_at, row = max(ended, key=lambda item: item[0])
+    if ended_at < (datetime.now(timezone.utc) - timedelta(days=1)).isoformat():
+        return None
+    return {"title": row["title"], "ended_at": ended_at}
 
 
 async def ensure_impact_assessment(
@@ -306,16 +373,7 @@ async def dispatch_to_targets(
                     "attempt_number": 1,
                     "sent_at": now,
                     "delivered_at": now,
-                    "acknowledged_at": (
-                        now
-                        if channel
-                        in {
-                            "app_push",
-                            "sms",
-                            "lora",
-                        }
-                        else None
-                    ),
+                    "acknowledged_at": None,
                     "failure_reason": None,
                     "is_simulated": True,
                     "metadata": {
@@ -356,4 +414,8 @@ async def dispatch_to_targets(
     ).eq(
         "id",
         alert_id,
+    # A warning ended during dispatch must stay ended.
+    ).in_(
+        "status",
+        ["approved", "dispatching"],
     ).execute()

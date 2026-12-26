@@ -1,12 +1,14 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import get_admin_client
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 
 @router.get("/summary")
-async def summary():
+async def summary(user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    del user
     admin = get_admin_client()
 
     stations = admin.table("hydro_stations").select("id,station_code,station_name,river_name,district,state,latitude,longitude,warning_level_m,danger_level_m,highest_flood_level_m").in_("station_code", ["CWC_MELLI", "CWC_NANGLAMORAGHAT"]).execute().data or []

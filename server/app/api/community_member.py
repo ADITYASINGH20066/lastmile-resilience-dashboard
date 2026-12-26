@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.auth.dependencies import assigned_village, require_roles
 from app.db.supabase import get_admin_client
-from app.schemas import CommunityReportCreate
-from app.services.rule_engine import evaluate_community_report
+from app.services.alert_service import recently_ended_warning
 
 router = APIRouter(prefix="/community-member", tags=["Community Member"])
 PUBLIC_ALERT_STATUSES = ["approved", "dispatching", "active"]
@@ -64,9 +64,35 @@ def _latest_reading(station_id: str | None) -> dict | None:
     return rows[0] if rows else None
 
 
+def _deliveries(village_id: str, alert_id: str) -> list[dict]:
+    rows = (
+        get_admin_client()
+        .table("alert_deliveries")
+        .select("id,alert_id,village_id,channel,delivery_status,sent_at,delivered_at,acknowledged_at,is_simulated,metadata,created_at")
+        .eq("village_id", village_id)
+        .eq("alert_id", alert_id)
+        .order("created_at", desc=True)
+        .execute()
+        .data
+        or []
+    )
+    # Offline channels are dispatched together; lead with the relay, which carries
+    # the message text, rather than whichever siren record happens to sort first.
+    return sorted(rows, key=lambda row: row["channel"] != "lora")
+
+
+def _acknowledged_at(deliveries: list[dict], user_id: str) -> str | None:
+    for row in deliveries:
+        at = ((row.get("metadata") or {}).get("acknowledged_by") or {}).get(user_id)
+        if at:
+            return at
+    return None
+
+
 @router.get("/summary")
-async def summary(village_id: UUID = Query(...)):
-    """Demo village-scoped read model. Auth will later supply village_id from user_profiles."""
+async def summary(user: dict = Depends(require_roles("community_member"))):
+    """Read model for the signed-in user's own village."""
+    village_id = assigned_village(user)
     admin = get_admin_client()
     village = _village(village_id)
     basin = _one("basins", {"id": village["basin_id"]}, "id,basin_code,basin_name,river_system")
@@ -78,7 +104,6 @@ async def summary(village_id: UUID = Query(...)):
 
     public_alert = None
     impact = None
-    latest_delivery = None
 
     targets = (
         admin.table("alert_targets")
@@ -129,77 +154,45 @@ async def summary(village_id: UUID = Query(...)):
                     "population_at_risk": village.get("population"),
                 }
 
-    deliveries = (
-        admin.table("alert_deliveries")
-        .select("id,alert_id,village_id,channel,delivery_status,sent_at,delivered_at,acknowledged_at,is_simulated,created_at")
-        .eq("village_id", str(village_id))
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
-    latest_delivery = deliveries[0] if deliveries else None
+    latest_delivery = None
+    acknowledged_at = None
+    if public_alert:
+        deliveries = _deliveries(village_id, str(public_alert["id"]))
+        latest_delivery = deliveries[0] if deliveries else None
+        acknowledged_at = _acknowledged_at(deliveries, user["id"])
 
     village_public = {key: value for key, value in village.items() if key != "basin_id"}
     return {
-        "mode": "demo",
-        "demo_only": True,
         "village": village_public,
         "basin": basin,
         "station": station,
         "latest_reading": reading,
         "current_alert": public_alert,
+        "ended_warning": None if public_alert else recently_ended_warning(alert_ids),
         "impact": impact,
         "latest_delivery": latest_delivery,
+        "acknowledged_at": acknowledged_at,
     }
 
 
-@router.post("/demo/reports")
-async def create_demo_report(payload: CommunityReportCreate):
-    """Demo-only community write path using the canonical community_reports table and rule engine."""
+@router.post("/alerts/{alert_id}/acknowledge")
+async def acknowledge(alert_id: UUID, user: dict = Depends(require_roles("community_member"))):
+    """Record that this person saw the warning delivered to their village."""
     admin = get_admin_client()
-    if not payload.village_id:
-        raise HTTPException(400, "village_id is required for community member demo reports")
+    alert = _one("alerts", {"id": alert_id}, "id,status")
+    deliveries = _deliveries(assigned_village(user), str(alert_id))
+    if not alert or alert["status"] not in PUBLIC_ALERT_STATUSES or not deliveries:
+        raise HTTPException(404, "No public warning to acknowledge for your village")
 
-    village = _village(payload.village_id)
-    station = _one("hydro_stations", {"id": payload.station_id}, "id,basin_id,station_name,river_name")
-    if not station:
-        raise HTTPException(404, "Selected station not found")
-    if str(station["basin_id"]) != str(village["basin_id"]):
-        raise HTTPException(400, "Station does not belong to the selected village's basin")
+    existing = _acknowledged_at(deliveries, user["id"])
+    if existing:
+        return {"acknowledged_at": existing}
 
-    now = datetime.now(timezone.utc)
-    metadata = dict(payload.metadata or {})
-    metadata.update({"demo": True, "demo_context": "community_member"})
-
-    report_response = (
-        admin.table("community_reports")
-        .insert(
-            {
-                "report_code": f"CR-CM-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}",
-                "village_id": str(payload.village_id),
-                "station_id": str(payload.station_id),
-                "submitted_at": now.isoformat(),
-                "latitude": payload.latitude if payload.latitude is not None else village.get("latitude"),
-                "longitude": payload.longitude if payload.longitude is not None else village.get("longitude"),
-                "report_type": payload.report_type,
-                "description": payload.description,
-                "severity": payload.severity,
-                "multimedia_url": payload.multimedia_url,
-                "reporter_user_id": None,
-                "verification_status": "pending",
-                "trust_score": None,
-                "metadata": metadata,
-            }
-        )
-        .select("*")
-        .execute()
-    )
-
-    if not report_response.data:
-        raise ValueError("Failed to create community report")
-
-    report = report_response.data[0]
-    evaluation = evaluate_community_report(report)
-    return {"report": report, "evaluation": evaluation}
+    now = datetime.now(timezone.utc).isoformat()
+    delivery = deliveries[0]
+    metadata = dict(delivery.get("metadata") or {})
+    metadata["acknowledged_by"] = {**(metadata.get("acknowledged_by") or {}), user["id"]: now}
+    admin.table("alert_deliveries").update(
+        {"acknowledged_at": delivery.get("acknowledged_at") or now, "metadata": metadata}
+    ).eq("id", str(delivery["id"])).execute()
+    return {"acknowledged_at": now}

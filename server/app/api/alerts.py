@@ -4,17 +4,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.auth.dependencies import get_current_user, require_roles
-from app.db.supabase import get_admin_client
-from app.schemas import ApprovalCreate
-from app.services.alert_service import approve_alert
+from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
+from app.db.supabase import first_row, get_admin_client
+from app.schemas import ApprovalCreate, DecisionCreate
+from app.services.alert_service import approve_alert, close_alert, dismiss_alert
 from app.services.impact_engine import build_impact_assessment
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
 
 @router.get("/active")
-async def active_alerts():
+async def active_alerts(user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    del user
     rows = (
         get_admin_client()
         .table("alerts")
@@ -30,9 +31,10 @@ async def active_alerts():
 
 
 @router.get("/{alert_id}")
-async def get_alert(alert_id: UUID):
+async def get_alert(alert_id: UUID, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    del user
     admin = get_admin_client()
-    alert = admin.table("alerts").select("*").eq("id", str(alert_id)).maybe_single().execute().data
+    alert = first_row(admin.table("alerts").select("*").eq("id", str(alert_id)))
     if not alert:
         raise HTTPException(404, "Alert not found")
     targets = admin.table("alert_targets").select("*").eq("alert_id", str(alert_id)).execute().data or []
@@ -41,9 +43,10 @@ async def get_alert(alert_id: UUID):
 
 
 @router.get("/{alert_id}/impact")
-async def get_impact(alert_id: UUID):
+async def get_impact(alert_id: UUID, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    del user
     admin = get_admin_client()
-    alert = admin.table("alerts").select("event_id").eq("id", str(alert_id)).maybe_single().execute().data
+    alert = first_row(admin.table("alerts").select("event_id").eq("id", str(alert_id)))
     if not alert or not alert.get("event_id"):
         raise HTTPException(404, "Alert or event not found")
     items = (
@@ -59,22 +62,39 @@ async def get_impact(alert_id: UUID):
 
 
 @router.post("/{alert_id}/impact")
-async def build_impact(alert_id: UUID, user: dict = Depends(require_roles("control_room", "disaster_authority", "admin"))):
+async def build_impact(alert_id: UUID, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
     del user
-    alert = get_admin_client().table("alerts").select("event_id").eq("id", str(alert_id)).maybe_single().execute().data
-    if not alert:
-        raise HTTPException(404, "Alert not found")
+    alert = first_row(get_admin_client().table("alerts").select("event_id").eq("id", str(alert_id)))
+    if not alert or not alert.get("event_id"):
+        raise HTTPException(404, "Alert or event not found")
     items = await build_impact_assessment(UUID(alert["event_id"]))
     return {"items": items}
 
 
 @router.post("/{alert_id}/approve")
-async def approve(alert_id: UUID, payload: ApprovalCreate, user: dict = Depends(get_current_user)):
-    if user.get("role") not in {"control_room", "disaster_authority", "admin"}:
-        raise HTTPException(403, "Only authorized control-room/disaster roles can approve public alert dispatch")
+async def approve(alert_id: UUID, payload: ApprovalCreate, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
     try:
         return await approve_alert(alert_id, user, payload.comments)
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def _decision(action, alert_id: UUID, user: dict, comments: str) -> dict:
+    try:
+        return action(alert_id, user, comments)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{alert_id}/dismiss")
+def dismiss(alert_id: UUID, payload: DecisionCreate, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    return _decision(dismiss_alert, alert_id, user, payload.comments)
+
+
+@router.post("/{alert_id}/close")
+def close(alert_id: UUID, payload: DecisionCreate, user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
+    return _decision(close_alert, alert_id, user, payload.comments)

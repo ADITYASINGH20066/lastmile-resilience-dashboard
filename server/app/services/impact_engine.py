@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from app.db.supabase import get_admin_client
+from app.db.supabase import first_row, get_admin_client
 
 
 async def build_impact_assessment(event_id: UUID) -> list[dict]:
     admin = get_admin_client()
-    event = admin.table("events").select("*").eq("id", str(event_id)).single().execute().data
+    event = first_row(admin.table("events").select("*").eq("id", str(event_id)))
     if not event or not event.get("basin_id"):
         return []
 

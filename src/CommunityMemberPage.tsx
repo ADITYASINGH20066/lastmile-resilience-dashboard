@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
-  ChevronDown,
   ClipboardList,
   CloudOff,
   MapPin,
@@ -15,18 +14,13 @@ import {
   Wifi,
 } from 'lucide-react'
 import {
+  acknowledgeWarning,
   getCommunityMemberSummary,
   getCommunityReportOptions,
-  getVillages,
-  submitDemoCommunityReport,
+  submitCommunityReport,
   type CommunityMemberSummary,
   type CommunityReportOptions,
-  type Village,
 } from './api'
-
-type Props = {
-  riverCode: 'TEESTA' | 'DESANG'
-}
 
 function formatTime(value: string | null | undefined) {
   if (!value) return '—'
@@ -57,46 +51,18 @@ function priorityTone(priority: string | null | undefined) {
   return priority === 'P0' ? 'critical' : priority === 'P1' ? 'warning' : 'watch'
 }
 
-export default function CommunityMemberPage({ riverCode }: Props) {
-  const [villages, setVillages] = useState<Village[]>([])
-  const [selectedVillageId, setSelectedVillageId] = useState('')
+export default function CommunityMemberPage() {
   const [summary, setSummary] = useState<CommunityMemberSummary | null>(null)
   const [options, setOptions] = useState<CommunityReportOptions | null>(null)
-  const [loadingVillages, setLoadingVillages] = useState(true)
-  const [loadingSummary, setLoadingSummary] = useState(false)
+  const [loadingSummary, setLoadingSummary] = useState(true)
   const [loadingOptions, setLoadingOptions] = useState(true)
   const [submitting, setSubmitting] = useState(false)
-  const [acknowledged, setAcknowledged] = useState(false)
+  const [acknowledging, setAcknowledging] = useState(false)
   const [error, setError] = useState('')
   const [submitState, setSubmitState] = useState('')
   const [reportType, setReportType] = useState('water_rise')
   const [severity, setSeverity] = useState('moderate')
   const [description, setDescription] = useState('')
-
-  useEffect(() => {
-    let cancelled = false
-    setLoadingVillages(true)
-    setError('')
-
-    Promise.all([getVillages('TEESTA'), getVillages('DESANG')])
-      .then(([teesta, desang]) => {
-        if (cancelled) return
-        const merged = [...teesta.items, ...desang.items]
-        const deduped = Array.from(new Map(merged.map((village) => [village.id, village])).values())
-        deduped.sort((a, b) => a.village_name.localeCompare(b.village_name))
-        setVillages(deduped)
-        const preferredItems = riverCode === 'TEESTA' ? teesta.items : desang.items
-        setSelectedVillageId(preferredItems[0]?.id ?? deduped[0]?.id ?? '')
-      })
-      .catch((loadError) => {
-        if (!cancelled) setError(loadError instanceof Error ? loadError.message : 'Unable to load village list')
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingVillages(false)
-      })
-
-    return () => { cancelled = true }
-  }, [riverCode])
 
   useEffect(() => {
     let cancelled = false
@@ -119,30 +85,36 @@ export default function CommunityMemberPage({ riverCode }: Props) {
     return () => { cancelled = true }
   }, [])
 
-  async function loadSummary(villageId: string) {
-    if (!villageId) return
-    setLoadingSummary(true)
-    setError('')
+  async function loadSummary() {
     try {
-      setSummary(await getCommunityMemberSummary(villageId))
-      setAcknowledged(false)
-      setSubmitState('')
+      setSummary(await getCommunityMemberSummary())
+      setError('')
     } catch (loadError) {
-      setSummary(null)
       setError(loadError instanceof Error ? loadError.message : 'Unable to load community information')
     } finally {
       setLoadingSummary(false)
     }
   }
 
+  // Warnings must appear without a manual reload.
   useEffect(() => {
-    void loadSummary(selectedVillageId)
-  }, [selectedVillageId])
+    void loadSummary()
+    const timer = window.setInterval(() => void loadSummary(), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
-  const selectedVillage = useMemo(
-    () => villages.find((village) => village.id === selectedVillageId) ?? null,
-    [selectedVillageId, villages],
-  )
+  async function acknowledge(alertId: string) {
+    setAcknowledging(true)
+    setError('')
+    try {
+      await acknowledgeWarning(alertId)
+      await loadSummary()
+    } catch (ackError) {
+      setError(ackError instanceof Error ? ackError.message : 'Unable to record your acknowledgement')
+    } finally {
+      setAcknowledging(false)
+    }
+  }
 
   const publicAlert = useMemo(() => {
     const alert = summary?.current_alert
@@ -154,6 +126,7 @@ export default function CommunityMemberPage({ riverCode }: Props) {
   const impact = summary?.impact ?? null
   const priority = publicAlert?.priority ?? null
   const hasWarning = Boolean(publicAlert)
+  const acknowledged = Boolean(summary?.acknowledged_at)
 
   async function submitReport() {
     if (!summary?.village.id || !summary.station?.id || !reportType || !severity) return
@@ -161,18 +134,15 @@ export default function CommunityMemberPage({ riverCode }: Props) {
     setSubmitState('')
     setError('')
     try {
-      const response = await submitDemoCommunityReport({
-        village_id: summary.village.id,
+      const response = await submitCommunityReport({
         station_id: summary.station.id,
         report_type: reportType,
         severity,
         description: description.trim() || undefined,
-        latitude: summary.village.latitude,
-        longitude: summary.village.longitude,
       })
       setDescription('')
       setSubmitState(`Report ${response.report.report_code ?? response.report.id.slice(0, 8)} was submitted for ${summary.village.village_name}.`)
-      await loadSummary(summary.village.id)
+      await loadSummary()
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Unable to submit report')
     } finally {
@@ -186,35 +156,13 @@ export default function CommunityMemberPage({ riverCode }: Props) {
         <div>
           <span className="section-kicker">COMMUNITY MEMBER / SENTINEL-X</span>
           <h1>Warnings for your village, not the whole region.</h1>
-          <p>
-            This view intentionally exposes only information relevant to one village. In the authenticated version,
-            the selected village will come from the signed-in community member&apos;s <code>user_profiles.village_id</code>.
-          </p>
+          <p>Official warnings and local conditions for the village assigned to your account.</p>
         </div>
         <div className="cm-demo-identity">
-          <span>DEMO IDENTITY</span>
-          <strong>Community Member</strong>
-          <small>{summary?.basin?.basin_name ?? 'Select your village'}</small>
+          <span>YOUR VILLAGE</span>
+          <strong>{summary?.village.village_name ?? '—'}</strong>
+          <small>{summary?.basin.basin_name ?? ''}</small>
         </div>
-      </section>
-
-      <section className="panel cm-selector-card">
-        <div>
-          <span className="section-kicker">LOCAL IDENTITY / DEMO</span>
-          <h2>Which village are you in?</h2>
-          <p>For now, this selector stands in for the future authenticated village assignment.</p>
-        </div>
-        <label className="cm-select-wrap">
-          <span>Village</span>
-          <div className="cm-select-control">
-            <MapPin size={16} />
-            <select value={selectedVillageId} disabled={loadingVillages} onChange={(event) => setSelectedVillageId(event.target.value)}>
-              {loadingVillages ? <option value="">Loading villages…</option> : null}
-              {villages.map((village) => <option key={village.id} value={village.id}>{village.village_name}</option>)}
-            </select>
-            <ChevronDown size={15} />
-          </div>
-        </label>
       </section>
 
       {error ? <div className="panel cm-error"><AlertTriangle size={16} /><span>{error}</span></div> : null}
@@ -247,6 +195,9 @@ export default function CommunityMemberPage({ riverCode }: Props) {
               </>
             ) : (
               <>
+                {summary.ended_warning && (
+                  <div className="all-clear" role="status"><CheckCircle2 size={18} /><div><b>The warning has ended</b><span>{summary.ended_warning.title} ended {formatDateTime(summary.ended_warning.ended_at)}. Keep following local instructions before returning.</span></div></div>
+                )}
                 <span className="cm-safe-label">NO ACTIVE PUBLIC WARNING</span>
                 <h2>You are currently on monitoring status.</h2>
                 <p className="cm-warning-copy">No approved public warning is currently assigned to this village. Keep notifications enabled and continue following official local guidance.</p>
@@ -257,11 +208,11 @@ export default function CommunityMemberPage({ riverCode }: Props) {
           <div className="cm-grid">
             <section className="panel cm-response-card">
               <div className="panel-head compact"><div><span className="section-kicker">01 / YOUR RESPONSE</span><h2>Warning received?</h2></div></div>
-              <p>{hasWarning ? 'Acknowledge the warning on this demo device so the interface records that you saw it.' : 'There is no active public warning to acknowledge right now.'}</p>
-              <button className={'cm-ack-btn ' + (acknowledged ? 'done' : '')} disabled={!hasWarning || acknowledged} onClick={() => setAcknowledged(true)}>
-                {acknowledged ? <><CheckCircle2 size={17} /> Warning acknowledged on this device</> : <><Bell size={17} /> I received this warning</>}
+              <p>{hasWarning ? 'Tell the control room that you have seen this warning.' : 'There is no active public warning to acknowledge right now.'}</p>
+              <button className={'cm-ack-btn ' + (acknowledged ? 'done' : '')} disabled={!publicAlert || acknowledged || acknowledging} onClick={() => { if (publicAlert) void acknowledge(publicAlert.id) }}>
+                {acknowledged ? <><CheckCircle2 size={17} /> Acknowledged {formatDateTime(summary.acknowledged_at)}</> : <><Bell size={17} /> I received this warning</>}
               </button>
-              <div className="cm-response-note"><ShieldIcon /><span>Demo acknowledgement is local UI state for now. A future authenticated version can associate acknowledgement with the signed-in delivery record.</span></div>
+              <div className="cm-response-note"><ShieldIcon /><span>Your acknowledgement is saved with the delivery record and shown in the control room audit trail.</span></div>
             </section>
 
             <section className="panel cm-condition-card">
@@ -287,8 +238,8 @@ export default function CommunityMemberPage({ riverCode }: Props) {
           </section>
 
           <section className="panel cm-report-card">
-            <div className="panel-head compact"><div><span className="section-kicker">04 / REPORT LOCAL CONDITIONS</span><h2>Tell the system what you see</h2></div><span className="cm-schema-chip">COMMUNITY_REPORTS</span></div>
-            <p className="cm-report-intro">Your report is stored against <code>{summary.village.village_name}</code> and its monitoring station. It uses the same community-report data path as the rest of Sentinel-X.</p>
+            <div className="panel-head compact"><div><span className="section-kicker">04 / REPORT LOCAL CONDITIONS</span><h2>Tell the system what you see</h2></div></div>
+            <p className="cm-report-intro">Your report is saved for {summary.village.village_name}. Your village authority can verify it.</p>
             <div className="cm-report-form">
               <label><span>What are you seeing?</span><select value={reportType} onChange={(event) => setReportType(event.target.value)} disabled={loadingOptions || submitting}>{options?.report_types.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
               <label><span>Severity</span><select value={severity} onChange={(event) => setSeverity(event.target.value)} disabled={loadingOptions || submitting}>{options?.severity_levels.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
@@ -298,7 +249,7 @@ export default function CommunityMemberPage({ riverCode }: Props) {
               {submitting ? <><RefreshCw size={16} className="spin" /> Sending report…</> : <><Send size={16} /> Submit situation report</>}
             </button>
             {submitState ? <div className="cm-success"><CheckCircle2 size={16} /><span>{submitState}</span></div> : null}
-            <div className="cm-report-boundary"><ClipboardList size={15} /><span>The report is submitted with the current demo village identity. Later, the backend will derive that village from the authenticated community member instead of trusting a selector.</span></div>
+            <div className="cm-report-boundary"><ClipboardList size={15} /><span>Reports are always filed for the village assigned to your account.</span></div>
           </section>
         </>
       ) : null}

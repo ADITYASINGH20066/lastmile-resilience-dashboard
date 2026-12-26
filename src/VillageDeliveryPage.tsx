@@ -134,7 +134,7 @@ export function VillageDeliveryPage({
       <section className="panel delivery-table-panel">
         <div className="delivery-panel-head">
           <div><span className="section-kicker">VILLAGE TARGET MATRIX</span><h2>Every village, one operational row</h2></div>
-          <span className="delivery-source-note">Targets + deliveries from Supabase</span>
+          <span className="delivery-source-note">From stored target and delivery records</span>
         </div>
         {loading ? <div className="delivery-empty"><RefreshCw size={16} className="spin" /> Loading delivery state…</div> : data?.villages.length ? (
           <div className="delivery-table">

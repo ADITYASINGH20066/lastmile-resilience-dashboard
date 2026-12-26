@@ -73,6 +73,19 @@ class ApprovalCreate(BaseModel):
     comments: str | None = Field(default=None, max_length=1000)
 
 
+class DecisionCreate(BaseModel):
+    """Dismissing an alert or ending a warning always needs a reason."""
+
+    comments: str = Field(max_length=1000)
+
+    @field_validator("comments")
+    @classmethod
+    def require_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Give a reason for the audit trail")
+        return value.strip()
+
+
 class ReplayRequest(BaseModel):
     station_code: str | None = None
     limit: int = Field(default=20, ge=1, le=100)

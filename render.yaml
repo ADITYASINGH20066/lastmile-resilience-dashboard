@@ -1,10 +1,18 @@
 services:
   - type: web
     name: lastmile-resilience-dashboard
-    runtime: node
-    buildCommand: npm install && npm run build && npm install --prefix server --no-audit --no-fund && npm --prefix server run build
-    startCommand: npm --prefix server run start
+    runtime: docker
     healthCheckPath: /api/health
     envVars:
-      - key: NODE_VERSION
-        value: 20
+      # Starts with sample data. For real data set DEMO_MODE to false and fill in
+      # the Supabase values in the Render dashboard.
+      - key: DEMO_MODE
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SENSOR_INGEST_KEY
+        generateValue: true

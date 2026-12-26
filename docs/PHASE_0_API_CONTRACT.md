@@ -56,3 +56,22 @@ Purpose: establish one stable frontend data contract before implementing dashboa
 4. Frontend hiding is UX only. Backend role checks remain authoritative.
 5. CWC rows labelled historical/replay must remain clearly identified as such; do not call them live CWC.
 6. SACHET/Sentinel ingestion remains idle/future scope for the current prototype.
+
+## Added in phases 9 and 10
+
+All endpoints except `/health`, `/auth/config`, `/auth/login`, `/auth/refresh`, `/auth/demo` and
+`/sensors/readings` (key-protected) now need a bearer token.
+
+| Endpoint | Method | Role | Purpose |
+|---|---:|---|---|
+| `/auth/login`, `/auth/refresh` | POST | public | Supabase session |
+| `/auth/demo` | POST | public, demo mode only | One-click demo role |
+| `/audit` | GET | operational | Decision trail from stored records |
+| `/alerts/{id}/dismiss` | POST | operational | Turn down a waiting alert; `comments` required |
+| `/alerts/{id}/close` | POST | operational | End a sent warning; `comments` required |
+| `/community/reports/{id}/verify` | POST | village authority, control room, admin | Verify a report and re-score |
+| `/community-member/alerts/{id}/acknowledge` | POST | community member | Persisted acknowledgement |
+| `/demo/reset` | POST | control room, admin, demo mode only | Restore sample data |
+
+The unauthenticated `/village-authority/demo/reports` and `/community-member/demo/reports` were removed.
+Both roles use `/community/reports`.
