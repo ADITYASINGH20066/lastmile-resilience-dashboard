@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.db.supabase import get_admin_client
+from app.services.rule_engine import _create_pending_alert
 
 
 def replay(client, headers, river="DESANG"):
@@ -143,3 +144,29 @@ def test_missing_records_are_404(client, login):
 def test_server_refuses_to_start_unconfigured():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, demo_mode=False, supabase_url="")
+
+
+def test_waiting_alert_follows_rising_risk_only(client, login):
+    headers = login("control_room")
+    alert = replay(client, headers)["alert"]
+    latest = max(table("rule_evaluations"), key=lambda row: row["total_score"])
+
+    # The alert is created at the first score over the threshold; the replay then
+    # rises to critical and the approver must see that.
+    stored = table("alerts")
+    assert len(stored) == 1 and stored[0]["id"] == alert["id"]
+    assert latest["alert_priority"] == "P0"
+    assert (stored[0]["priority"], stored[0]["severity"]) == ("P0", "Extreme")
+    assert f"{latest['total_score']:.1f}/100" in stored[0]["description"]
+
+    event = table("events")[0]
+    station = {"station_code": "X", "station_name": "Lower", "river_name": "Desang"}
+    lower = {"id": str(uuid4()), "total_score": 72.0}
+    assert _create_pending_alert(event, station, lower, "P1")["priority"] == "P0"
+
+    # What was approved and sent stays as it was.
+    client.post(f"/api/alerts/{alert['id']}/approve", json={}, headers=headers)
+    before = table("alerts")[0]
+    higher = {"id": str(uuid4()), "total_score": 99.0}
+    _create_pending_alert(event, station, higher, "P0")
+    assert table("alerts") == [before]

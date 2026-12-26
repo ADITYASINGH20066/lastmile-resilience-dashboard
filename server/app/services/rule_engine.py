@@ -419,6 +419,43 @@ def evaluate_community_report(report: dict) -> dict:
     return evaluate_hydro_reading(hydro, community_report=report)
 
 
+def _alert_assessment(station: dict, score: float, priority: str) -> dict:
+    """The alert fields that depend on how serious the situation is."""
+    return {
+        "description": f"Rule engine confidence score: {score:.1f}/100 at {station['station_name']}",
+        "priority": priority,
+        "urgency": "Immediate" if priority in {"P0", "P1"} else "Expected",
+        "severity": "Extreme" if priority == "P0" else "Severe" if priority == "P1" else "Moderate",
+    }
+
+
+def _escalate_pending_alert(alert: dict, evaluation: dict, assessment: dict) -> dict:
+    """Raise a waiting alert when the risk grows, so the approver sees the worst
+    assessment so far. It never goes down, and an approved alert never changes."""
+    cap_payload = alert.get("cap_payload") or {}
+    score = _safe_float(evaluation.get("total_score")) or 0
+    if score <= (_safe_float(cap_payload.get("score")) or 0):
+        return alert
+    # "P0" sorts before "P1": a larger value is a lower priority.
+    if assessment["priority"] > (alert.get("priority") or "P3"):
+        return alert
+
+    updated = (
+        get_admin_client()
+        .table("alerts")
+        .update({
+            **assessment,
+            "cap_payload": {**cap_payload, "evaluation_id": evaluation["id"], "score": score},
+        })
+        .eq("id", alert["id"])
+        # Checked by the database, so an approval made meanwhile is left alone.
+        .in_("status", ["draft", "pending_approval"])
+        .execute()
+        .data
+    )
+    return updated[0] if updated else alert
+
+
 def _create_pending_alert(event: dict, station: dict, evaluation: dict, priority: str) -> dict:
     admin = get_admin_client()
     existing = (
@@ -432,10 +469,11 @@ def _create_pending_alert(event: dict, station: dict, evaluation: dict, priority
         .data
         or []
     )
-    if existing:
-        return existing[0]
-
     score = _safe_float(evaluation.get("total_score")) or 0
+    assessment = _alert_assessment(station, score, priority)
+    if existing:
+        return _escalate_pending_alert(existing[0], evaluation, assessment)
+
     payload = {
         "alert_code": f"CG-{station['station_code']}-{evaluation['id'][:8]}",
         "event_id": event["id"],
@@ -444,14 +482,16 @@ def _create_pending_alert(event: dict, station: dict, evaluation: dict, priority
         "scope": "restricted",
         "hazard_type": event.get("hazard_type"),
         "title": f"SENTINEL-X warning — {station['river_name']}",
-        "description": f"Rule engine confidence score: {score:.1f}/100 at {station['station_name']}",
         "instruction": "Follow local disaster-management instructions and move toward the designated safe area if directed.",
-        "priority": priority,
-        "urgency": "Immediate" if priority in {"P0", "P1"} else "Expected",
-        "severity": "Extreme" if priority == "P0" else "Severe" if priority == "P1" else "Moderate",
+        **assessment,
         "certainty": "Observed",
         "status": "pending_approval",
-        "cap_payload": {"prototype": True, "generated_by": "rule_engine", "evaluation_id": evaluation["id"]},
+        "cap_payload": {
+            "prototype": True,
+            "generated_by": "rule_engine",
+            "evaluation_id": evaluation["id"],
+            "score": score,
+        },
     }
     response = admin.table("alerts").insert(payload).select("*").execute()
     if not response.data:
