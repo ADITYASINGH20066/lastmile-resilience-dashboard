@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     # Fetch real river levels from CWC while the server runs.
     live_feed: bool = False
     live_feed_minutes: int = 20
+    # Only for scripts/send_levels.py: the site that receives the levels.
+    live_site_url: str = ""
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False, extra="ignore")

@@ -85,7 +85,21 @@ With `LIVE_FEED=true` the server fetches both stations every `LIVE_FEED_MINUTES`
 - The stored station limits are overwritten with CWC's.
 - A server that sleeps does not fetch. For round-the-clock alerts, use a host that stays awake, or have a
   scheduler call `POST /api/live/refresh` with the `X-Sensor-Key` header.
+- CWC does not answer some servers, Render among them. Send the levels from a computer it does answer: see below.
 - Replay is refused when the feed runs on real data (`DEMO_MODE=false`), so an old flood cannot raise a real alert.
+
+### Send levels from your computer
+
+1. In Render, open the service > Environment and copy the value of `SENSOR_INGEST_KEY`.
+2. In `server/.env` on your computer, set `SENSOR_INGEST_KEY` to it and `LIVE_SITE_URL` to the site's address.
+3. Run this in the project folder and leave it open:
+
+```powershell
+server\.venv\Scripts\python server\scripts\send_levels.py
+```
+
+It asks CWC every 20 minutes and sends every 10, which also keeps a free Render server awake. When it stops, the
+site keeps its last levels until it restarts, then shows sample data again.
 
 ## Send a sensor reading
 

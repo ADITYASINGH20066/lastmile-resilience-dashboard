@@ -729,7 +729,7 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
               </div>
               <div className="hazard-foot"><span>Rise rate <b>{reading?.water_level_rate_m_hr != null ? `${Number(reading.water_level_rate_m_hr).toFixed(2)} m/hr` : '—'}</b></span><span>Observed <b>{formatTime(reading?.observed_at)}</b></span></div>
               <RiverTrend key={station?.station_code} station={station} latestReadingId={reading?.id} />
-              {live?.enabled && (levelsMissing || readingIsOld) && <p className="live-problem" role="status"><AlertTriangle size={14} /> {levelsMissing ? 'CWC could not be read at the last check. The level shown may be out of date.' : 'CWC has not published a newer level for this station.'}</p>}
+              {live?.enabled && (levelsMissing || readingIsOld) && <p className="live-problem" role="status"><AlertTriangle size={14} /> {levelsMissing ? dataMode === 'live' ? 'CWC could not be read at the last check. The level shown may be out of date.' : 'CWC could not be reached, so this is not the current river level.' : 'CWC has not published a newer level for this station.'}</p>}
               {liveStation?.weather && <dl className="live-weather">
                 <div><dt>Rain, past 24 h</dt><dd>{liveStation.weather.rain_past_24h_mm} mm</dd></div>
                 <div><dt>Rain, next 24 h</dt><dd>{liveStation.weather.rain_next_24h_mm} mm</dd></div>

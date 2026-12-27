@@ -18,6 +18,7 @@ def feed(client, monkeypatch):
     monkeypatch.setattr(live_feed, "CWC_CODES", {CODE: "016-UBDDIB"})
     live_feed._state.update(checked_at=None, stations={})
     live_feed._fetched.clear()
+    live_feed._received.clear()
     answer = {"levels": [], "limits": LIMITS, "weather": None, "errors": []}
     monkeypatch.setattr(live_feed, "fetch_station", lambda station, now: dict(answer, errors=list(answer["errors"])))
 
@@ -31,6 +32,7 @@ def feed(client, monkeypatch):
     yield run
     live_feed._state.update(checked_at=None, stations={})
     live_feed._fetched.clear()
+    live_feed._received.clear()
 
 
 def shown(client, headers, code=CODE):
@@ -143,3 +145,59 @@ def test_scheduler_endpoint_needs_its_key(client, feed, monkeypatch):
     assert client.post("/api/live/refresh", headers={"X-Sensor-Key": "test-only-key"}).status_code == 200
     monkeypatch.setattr(get_settings(), "live_feed", False)
     assert client.post("/api/live/refresh", headers={"X-Sensor-Key": "test-only-key"}).status_code == 409
+
+
+KEY = {"X-Sensor-Key": "test-only-key"}
+
+
+def sent(*levels, hours_ago=1, **other):
+    now = datetime.now(timezone.utc)
+    rows = [{"observed_at": (now - timedelta(hours=hours_ago + 5 * i)).isoformat(), "water_level_m": level}
+            for i, level in enumerate(reversed(levels))]
+    return {**LIMITS, "levels": rows, **other}
+
+
+def test_sent_levels_replace_an_unreachable_cwc(client, login, feed):
+    feed(limits=None, errors=["levels", "limits"])
+    assert client.post(f"/api/live/levels/{CODE}", json=sent(88.2, 88.3), headers=KEY).status_code == 200
+    summary, reading = shown(client, login("control_room"))
+    assert (reading["data_mode"], reading["water_level_m"]) == ("live", 88.3)
+    assert summary["live"]["stations"][CODE]["errors"] == []
+    # The server's own failed attempt is no problem while levels keep arriving.
+    assert feed(limits=None, errors=["levels", "limits"])["stations"][CODE]["errors"] == []
+    live_feed._received[CODE] -= timedelta(hours=2)
+    assert feed(limits=None, errors=["levels", "limits"])["stations"][CODE]["errors"] == ["levels", "limits"]
+    client.post("/api/demo/reset", headers=login("control_room"))
+    assert shown(client, login("control_room"))[1]["water_level_m"] == 88.3
+
+
+def test_sent_dangerous_level_raises_one_waiting_alert(client, login, feed):
+    payload = sent(94.0, 95.6, 96.8)
+    for _ in range(2):
+        assert client.post(f"/api/live/levels/{CODE}", json=payload, headers=KEY).status_code == 200
+    alerts = shown(client, login("control_room"))[0]["active_alerts"]
+    assert [alert["status"] for alert in alerts] == ["pending_approval"]
+
+
+def test_sent_levels_are_checked(client, feed, monkeypatch):
+    path = f"/api/live/levels/{CODE}"
+    assert client.post(path, json=sent(88.3)).status_code == 401
+    assert client.post(path, json=sent(88.3), headers={"X-Sensor-Key": "wrong"}).status_code == 401
+    assert client.post("/api/live/levels/OTHER", json=sent(88.3), headers=KEY).status_code == 404
+    naive = [{"observed_at": "2026-12-27T08:00:00", "water_level_m": 88.3}]
+    for bad in (sent(88.3, danger_level_m=1), sent(88.3, levels=[]), sent(88.3, levels=naive)):
+        assert client.post(path, json=bad, headers=KEY).status_code == 422
+    monkeypatch.setattr(get_settings(), "live_feed", False)
+    assert client.post(path, json=sent(88.3), headers=KEY).status_code == 409
+    assert live_rows() == []
+
+
+@pytest.mark.parametrize("site", ["", "http://example.com", "example.com", "ftp://example.com"])
+def test_sender_never_uses_an_unsafe_address(site):
+    from scripts.send_levels import check_settings
+
+    with pytest.raises(SystemExit):
+        check_settings(site, "key")
+    with pytest.raises(SystemExit):
+        check_settings("https://example.com", "")
+    assert check_settings("https://example.com/", "key") == "https://example.com"

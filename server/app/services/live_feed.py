@@ -36,10 +36,15 @@ HISTORY_DAYS = 4
 # CWC reports a few times a day, so an overnight gap is normal.
 STALE_AFTER = timedelta(hours=24)
 MIN_INTERVAL = timedelta(minutes=5)
+# Levels sent by scripts/send_levels.py stand in for CWC this long.
+RECEIVED_FOR = timedelta(hours=1)
+HTTP_TIMEOUT = httpx.Timeout(30, connect=10)
+HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (river level monitor)"}
 
 _lock = asyncio.Lock()
 _state: dict[str, Any] = {"checked_at": None, "stations": {}}
 _fetched: dict[str, dict] = {}
+_received: dict[str, datetime] = {}
 
 
 def _condition(field: str, operator: str, value: str) -> dict:
@@ -116,7 +121,7 @@ def fetch_station(station: dict, now: datetime) -> dict:
     """Everything from outside for one station. One failing source does not stop the others."""
     result: dict[str, Any] = {"levels": [], "limits": None, "weather": None, "errors": []}
     cwc_code = CWC_CODES[station["station_code"]]
-    with httpx.Client(timeout=30, headers={"User-Agent": "Mozilla/5.0 (river level monitor)"}) as client:
+    with httpx.Client(timeout=HTTP_TIMEOUT, headers=HTTP_HEADERS) as client:
         jobs = {
             "levels": lambda: fetch_levels(client, cwc_code, now),
             "limits": lambda: fetch_limits(client, cwc_code),
@@ -190,7 +195,9 @@ async def refresh() -> dict:
                 continue
             fetched = await asyncio.to_thread(fetch_station, station, now)
             entry = _state["stations"].setdefault(code, {"weather": None})
-            entry["errors"] = fetched["errors"]
+            received = _received.get(code)
+            covered = received is not None and now - received < RECEIVED_FOR
+            entry["errors"] = [name for name in fetched["errors"] if name == "weather" or not covered]
             entry["weather"] = fetched["weather"] or entry["weather"]
             # Keep the last good answer of each kind.
             _fetched[code] = {
@@ -199,6 +206,22 @@ async def refresh() -> dict:
             await _store(station, now)
         _state["checked_at"] = now
         return status()
+
+
+async def receive(code: str, levels: list[tuple[datetime, float]], limits: dict, now: datetime) -> bool:
+    """Take levels another computer fetched from CWC, and treat them like our own."""
+    if code not in CWC_CODES:
+        return False
+    async with _lock:
+        station = first_row(get_admin_client().table("hydro_stations").select("*").eq("station_code", code))
+        if not station:
+            return False
+        _fetched[code] = {"levels": levels, "limits": limits}
+        _received[code] = now
+        entry = _state["stations"].setdefault(code, {"weather": None, "errors": []})
+        entry["errors"] = [name for name in entry["errors"] if name == "weather"]
+        await _store(station, now)
+        return True
 
 
 async def _store(station: dict, now: datetime) -> None:
