@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import assigned_village, require_roles
 from app.db.supabase import get_admin_client
+from app.services.readings import current_readings, latest_reading
 from app.services.alert_service import recently_ended_warning
 
 router = APIRouter(prefix="/village-authority", tags=["Village Authority"])
@@ -41,14 +42,7 @@ def _station(basin_id: UUID | str) -> dict | None:
 
 
 def _latest_reading(station_id: str | None) -> dict | None:
-    if not station_id:
-        return None
-    rows = (
-        get_admin_client().table("hydro_readings")
-        .select("id,station_id,observed_at,water_level_m,water_level_rate_m_hr,data_mode")
-        .eq("station_id", station_id).order("observed_at", desc=True).limit(1).execute().data or []
-    )
-    return rows[0] if rows else None
+    return latest_reading(station_id, "id,station_id,observed_at,water_level_m,water_level_rate_m_hr,data_mode")
 
 
 def _latest_evaluation(station_id: str | None, reading_id: str | None) -> dict | None:
@@ -64,7 +58,7 @@ def _latest_evaluation(station_id: str | None, reading_id: str | None) -> dict |
             return rows[0]
     if not station_id:
         return None
-    reading_rows = admin.table("hydro_readings").select("id").eq("station_id", station_id).order("observed_at", desc=True).limit(10).execute().data or []
+    reading_rows = current_readings(station_id, 10, "id")
     ids = [str(row["id"]) for row in reading_rows if row.get("id")]
     if not ids:
         return None

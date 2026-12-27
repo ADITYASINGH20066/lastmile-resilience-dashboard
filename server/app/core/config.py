@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
     sensor_ingest_key: str = ""
+    # Fetch real river levels from CWC while the server runs.
+    live_feed: bool = False
+    live_feed_minutes: int = 20
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False, extra="ignore")

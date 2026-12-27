@@ -90,7 +90,26 @@ export type ImpactAssessment = {
   model_version?: string | null
 }
 
+export type LiveStation = {
+  errors: string[]
+  weather: {
+    rain_past_24h_mm: number
+    rain_next_24h_mm: number
+    flow_today_m3s: number | null
+    flow_peak_m3s: number | null
+    flow_days: number
+  } | null
+}
+
+export type LiveStatus = {
+  enabled: boolean
+  checked_at: string | null
+  stale_after_hours: number
+  stations: Record<string, LiveStation>
+}
+
 export type DashboardSummary = {
+  live?: LiveStatus
   stations: Array<{
     station: Station
     latest_reading: HydroReading | null

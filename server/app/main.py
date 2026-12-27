@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -6,15 +8,25 @@ from fastapi.responses import FileResponse
 
 from app.api import (
     admin, alerts, audit, auth, community, community_member, connectivity, dashboard, health,
-    hydro, inbound, replay, rivers, sensors, village_authority, village_delivery,
+    hydro, inbound, live, replay, rivers, sensors, village_authority, village_delivery,
 )
 from app.core.config import get_settings
+from app.services import live_feed
 
 settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(live_feed.run_forever()) if settings.live_feed else None
+    yield
+    if task:
+        task.cancel()
 
 app = FastAPI(
     title="SENTINEL-X API",
     version="0.1.0",
+    lifespan=lifespan,
     description="Prototype backend for two-river rule-based hazard scoring and resilient alert workflow.",
 )
 
@@ -35,6 +47,7 @@ app.include_router(sensors.router, prefix="/api")
 app.include_router(community.router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
 app.include_router(replay.router, prefix="/api")
+app.include_router(live.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(village_authority.router, prefix="/api")
 app.include_router(community_member.router, prefix="/api")

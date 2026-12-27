@@ -5,6 +5,7 @@ const WIDTH = 360
 const HEIGHT = 190
 const PAD = { top: 14, right: 62, bottom: 24, left: 44 }
 const LABEL_GAP = 13
+const DAY = 24 * 3_600_000
 
 type Point = { at: number; level: number }
 
@@ -12,7 +13,8 @@ function clock(at: number) {
   return new Date(at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-function hour(at: number) {
+function hour(at: number, withDate: boolean) {
+  if (withDate) return clock(at)
   return new Date(at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
@@ -117,8 +119,8 @@ export default function RiverTrend({ station, latestReadingId }: { station: Stat
         <path className="trend-line" d={line} />
         {active !== null && <line className="trend-cursor" x1={x(shown.at)} x2={x(shown.at)} y1={PAD.top} y2={HEIGHT - PAD.bottom} />}
         <circle className="trend-dot" cx={x(shown.at)} cy={y(shown.level)} r={4.5} />
-        <text className="trend-axis" x={PAD.left} y={HEIGHT - 7}>{hour(first)}</text>
-        <text className="trend-axis" x={WIDTH - PAD.right} y={HEIGHT - 7} textAnchor="end">{hour(last)}</text>
+        <text className="trend-axis" x={PAD.left} y={HEIGHT - 7}>{hour(first, last - first > DAY)}</text>
+        <text className="trend-axis" x={WIDTH - PAD.right} y={HEIGHT - 7} textAnchor="end">{hour(last, last - first > DAY)}</text>
       </svg>
       <details>
         <summary>Show readings as a table</summary>

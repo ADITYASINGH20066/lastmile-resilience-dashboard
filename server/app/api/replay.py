@@ -4,6 +4,7 @@ from app.auth.dependencies import require_roles
 from app.core.config import get_settings
 from app.db.supabase import get_admin_client
 from app.schemas import ReplayRequest
+from app.services import live_feed
 from app.services.replay_service import replay_river
 
 router = APIRouter(prefix="/demo", tags=["Demo"])
@@ -28,10 +29,12 @@ async def replay(
 
 
 @router.post("/reset")
-def reset(user: dict = Depends(require_roles("control_room", "admin"))):
+async def reset(user: dict = Depends(require_roles("control_room", "admin"))):
     """Restore the seeded demo data. Not available against a real database."""
     del user
     if not get_settings().demo_mode:
         raise HTTPException(404, "Not found")
     get_admin_client().reset()
+    if get_settings().live_feed:
+        await live_feed.restore()
     return {"status": "reset"}

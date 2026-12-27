@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.dependencies import assigned_village, require_roles
 from app.db.supabase import get_admin_client
+from app.services.readings import latest_reading
 from app.services.alert_service import recently_ended_warning
 
 router = APIRouter(prefix="/community-member", tags=["Community Member"])
@@ -48,20 +49,7 @@ def _station(basin_id: UUID | str) -> dict | None:
 
 
 def _latest_reading(station_id: str | None) -> dict | None:
-    if not station_id:
-        return None
-    rows = (
-        get_admin_client()
-        .table("hydro_readings")
-        .select("id,station_id,observed_at,water_level_m,water_level_rate_m_hr,data_mode")
-        .eq("station_id", station_id)
-        .order("observed_at", desc=True)
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
-    return rows[0] if rows else None
+    return latest_reading(station_id, "id,station_id,observed_at,water_level_m,water_level_rate_m_hr,data_mode")
 
 
 def _deliveries(village_id: str, alert_id: str) -> list[dict]:

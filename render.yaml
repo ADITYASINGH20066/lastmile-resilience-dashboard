@@ -9,6 +9,9 @@ services:
       # the Supabase values in the Render dashboard.
       - key: DEMO_MODE
         value: "true"
+      # Real river levels from CWC. Alerts and messages stay simulated in demo mode.
+      - key: LIVE_FEED
+        value: "true"
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY

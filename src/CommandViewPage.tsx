@@ -231,7 +231,7 @@ export function CommandViewPage(props: Props) {
   const assessedPopulation = props.impactAssessments.reduce((sum, item) => sum + (item.population_at_risk ?? 0), 0)
   const selectedStationCode = props.station?.station_code ?? ''
   const mode = String(displayReading?.data_mode ?? 'historical').toLowerCase()
-  const dataModeLabel = mode === 'live' ? 'LIVE DATA' : mode === 'replay' ? 'HISTORICAL REPLAY' : 'HISTORICAL DATA'
+  const dataModeLabel = mode === 'live' ? 'LIVE CWC LEVEL' : mode === 'replay' ? 'HISTORICAL REPLAY' : 'HISTORICAL DATA'
   const risk = labelRisk(displayEvaluation?.risk_level)
   const riskScore = typeof displayEvaluation?.total_score === 'number' ? displayEvaluation.total_score : null
   const thresholdDistance = typeof displayReading?.water_level_m === 'number' && typeof props.station?.danger_level_m === 'number'

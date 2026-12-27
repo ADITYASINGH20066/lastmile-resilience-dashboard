@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import first_row, get_admin_client
+from app.services.readings import current_readings
 
 router = APIRouter(prefix="/hydro", tags=["Hydrology"])
 
@@ -17,14 +18,4 @@ async def readings(
     station = first_row(admin.table("hydro_stations").select("*").eq("station_code", station_code))
     if not station:
         raise HTTPException(404, "Station not found")
-    rows = (
-        admin.table("hydro_readings")
-        .select("*")
-        .eq("station_id", station["id"])
-        .order("observed_at", desc=True)
-        .limit(limit)
-        .execute()
-        .data
-        or []
-    )
-    return {"station": station, "items": rows}
+    return {"station": station, "items": current_readings(station["id"], limit)}

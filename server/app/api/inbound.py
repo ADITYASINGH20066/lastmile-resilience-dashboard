@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import get_admin_client
+from app.services.readings import current_readings
 
 router = APIRouter(prefix="/inbound", tags=["Inbound"])
 
@@ -70,16 +71,8 @@ async def inbound_summary(
     # HYDRO
     if station_ids:
         try:
-            rows = (
-                admin.table("hydro_readings")
-                .select("*")
-                .in_("station_id", station_ids)
-                .order("observed_at", desc=True)
-                .limit(limit)
-                .execute()
-                .data
-                or []
-            )
+            rows = [row for station_id in station_ids for row in current_readings(station_id, limit)]
+            rows = sorted(rows, key=lambda row: row["observed_at"], reverse=True)[:limit]
             for row in rows:
                 station = station_map.get(str(row.get("station_id")), {})
                 hydro.append(

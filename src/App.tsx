@@ -101,7 +101,7 @@ function riskColor(riskLevel: string | null | undefined) {
   const normalized = (riskLevel ?? 'watch').toLowerCase()
   if (normalized === 'critical' || normalized === 'high') return '#ff6b4a'
   if (normalized === 'warning') return '#f3c969'
-  if (normalized === 'watch') return '#74c69d'
+  if (normalized === 'watch') return '#9be36d'
   return '#72d9c6'
 }
 
@@ -188,6 +188,13 @@ function mergeImpact(zones: Zone[], impacts: ImpactAssessment[]) {
       color: riskColor(impact.risk_level),
     }
   })
+}
+
+function formatAge(milliseconds: number) {
+  const minutes = Math.max(0, Math.round(milliseconds / 60_000))
+  if (minutes < 60) return `${minutes} MIN AGO`
+  const hours = Math.round(minutes / 60)
+  return hours < 48 ? `${hours} H AGO` : `${Math.round(hours / 24)} DAYS AGO`
 }
 
 function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
@@ -419,7 +426,14 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
 
   const routePath = useMemo(() => buildRoutePath(zones), [zones])
   const dataMode = String(reading?.data_mode ?? 'historical').toLowerCase()
-  const dataModeLabel = dataMode === 'replay' ? 'HISTORICAL DATA REPLAY' : dataMode === 'live' ? 'LIVE DATA' : 'HISTORICAL DATA'
+  const live = dashboard?.live
+  const liveStation = station ? live?.stations[station.station_code] : undefined
+  const readingAge = reading ? (syncedAt ?? new Date()).getTime() - new Date(reading.observed_at).getTime() : 0
+  const readingIsOld = dataMode === 'live' && readingAge > (live?.stale_after_hours ?? 24) * 3_600_000
+  const levelsMissing = Boolean(liveStation?.errors.some((name) => name !== 'weather'))
+  const dataModeLabel = dataMode === 'live'
+    ? `${readingIsOld ? 'OLD' : 'LIVE'} CWC LEVEL · ${formatAge(readingAge)}`
+    : dataMode === 'replay' ? 'HISTORICAL DATA REPLAY' : demoMode ? 'SAMPLE DATA' : 'HISTORICAL DATA'
 
   function openTab(tab: string) {
     setActiveTab(tab)
@@ -450,14 +464,14 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
   function replayHistory() {
     void runAction(async () => {
       const result = await startReplay(riverCode)
-      return `Replayed ${result.steps.length} historical readings. ${result.alert ? `Alert ${result.alert.status.replaceAll('_', ' ')}.` : 'No alert was recommended.'}`
+      return `Replayed ${result.steps.length} ${demoMode ? 'sample' : 'historical'} readings. ${result.alert ? `Alert ${result.alert.status.replaceAll('_', ' ')}.` : 'No alert was recommended.'}`
     })
   }
 
   function resetDemoData() {
     void runAction(async () => {
       await resetDemo()
-      return 'Demo data restored to its starting state.'
+      return live?.enabled ? 'Demo cleared. Live river levels are back.' : 'Demo data restored to its starting state.'
     })
   }
 
@@ -552,7 +566,7 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
           </nav>
         ) : <div className="role-header-spacer" />}
         <div className="top-actions">
-          {demoMode && <span className="live-pill"><span className="pulse-dot" /> DEMO DATA</span>}
+          {demoMode && <span className="live-pill"><span className="pulse-dot" /> DEMO MODE</span>}
           {selectedRole === 'disaster_authority' && (
             <label className="role-switcher">
               <span>ACTIVE BASIN</span>
@@ -639,8 +653,8 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
               <option value="DESANG">Desang / CWC Nanglamoraghat</option>
             </select>
             <button className="refresh" onClick={refreshData} title="Refresh data" aria-label="Refresh data"><RefreshCw size={17} /></button>
-            <button className="outline-btn" onClick={replayHistory} disabled={actionBusy}>{actionBusy ? 'Working…' : 'Replay history'}</button>
-            {demoMode && <button className="outline-btn" onClick={resetDemoData} disabled={actionBusy}>Reset demo</button>}
+            {(demoMode || !live?.enabled) && <button className="outline-btn" onClick={replayHistory} disabled={actionBusy}>{actionBusy ? 'Working…' : live?.enabled ? 'Replay sample flood' : 'Replay history'}</button>}
+            {demoMode && <button className="outline-btn" onClick={resetDemoData} disabled={actionBusy}>{live?.enabled ? 'Reset to live' : 'Reset demo'}</button>}
           </div>
         </section>
 
@@ -715,6 +729,14 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
               </div>
               <div className="hazard-foot"><span>Rise rate <b>{reading?.water_level_rate_m_hr != null ? `${Number(reading.water_level_rate_m_hr).toFixed(2)} m/hr` : '—'}</b></span><span>Observed <b>{formatTime(reading?.observed_at)}</b></span></div>
               <RiverTrend key={station?.station_code} station={station} latestReadingId={reading?.id} />
+              {live?.enabled && (levelsMissing || readingIsOld) && <p className="live-problem" role="status"><AlertTriangle size={14} /> {levelsMissing ? 'CWC could not be read at the last check. The level shown may be out of date.' : 'CWC has not published a newer level for this station.'}</p>}
+              {liveStation?.weather && <dl className="live-weather">
+                <div><dt>Rain, past 24 h</dt><dd>{liveStation.weather.rain_past_24h_mm} mm</dd></div>
+                <div><dt>Rain, next 24 h</dt><dd>{liveStation.weather.rain_next_24h_mm} mm</dd></div>
+                {liveStation.weather.flow_today_m3s != null && <div><dt>Flow today</dt><dd>{liveStation.weather.flow_today_m3s} m³/s</dd></div>}
+                {liveStation.weather.flow_peak_m3s != null && <div><dt>{liveStation.weather.flow_days}-day peak</dt><dd>{liveStation.weather.flow_peak_m3s} m³/s</dd></div>}
+              </dl>}
+              {liveStation && <p className="live-source">Level: Central Water Commission. Rain and modelled flow: Open-Meteo, not part of the score.</p>}
             </div>
 
             <div className="panel alert-card">
@@ -791,7 +813,7 @@ function App({ user, demoMode }: { user: CurrentUser; demoMode: boolean }) {
 
       <footer>
         <span><span className="pulse-dot" /> {operational ? `Updated ${formatTime(syncedAt?.toISOString())} · refreshes every 15 seconds` : 'Refreshes every 30 seconds'}</span>
-        <span>{PRODUCT_NAME} <span className="footer-divider" /> {roleLabel[selectedRole]} workspace <span className="footer-divider" /> {demoMode ? 'demo data' : 'v1.0'}</span>
+        <span>{PRODUCT_NAME} <span className="footer-divider" /> {roleLabel[selectedRole]} workspace <span className="footer-divider" /> {demoMode ? 'demo mode' : 'v1.0'}</span>
       </footer>
 
       {alertModalOpen && (

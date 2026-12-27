@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends
 
 from app.auth.dependencies import OPERATIONAL_ROLES, require_roles
 from app.db.supabase import get_admin_client
+from app.services import live_feed
+from app.services.readings import latest_reading
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
@@ -15,17 +17,7 @@ async def summary(user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
 
     latest = []
     for station in stations:
-        readings = (
-            admin.table("hydro_readings")
-            .select("*")
-            .eq("station_id", station["id"])
-            .order("observed_at", desc=True)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        latest.append({"station": station, "latest_reading": readings[0] if readings else None})
+        latest.append({"station": station, "latest_reading": latest_reading(station["id"])})
 
     recent_evaluations = (
         admin.table("rule_evaluations")
@@ -52,4 +44,5 @@ async def summary(user: dict = Depends(require_roles(*OPERATIONAL_ROLES))):
         "stations": latest,
         "recent_evaluations": recent_evaluations,
         "active_alerts": active_alerts,
+        "live": live_feed.status(),
     }

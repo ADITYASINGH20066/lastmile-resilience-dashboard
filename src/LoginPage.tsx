@@ -33,7 +33,7 @@ export default function LoginPage({ demoMode, onSignedIn }: { demoMode: boolean;
         <div className="brand"><div className="brand-mark"><Route size={18} /></div><span>SENTINEL-X</span></div>
         <h1>{demoMode ? 'Choose a demo role' : 'Sign in'}</h1>
         <p>{demoMode
-          ? 'This server runs on sample data. Each role opens its own workspace; nothing here reaches a real community.'
+          ? 'This is a demonstration. Villages, alerts and messages are simulated, and nothing here reaches a real community.'
           : 'Use the account your administrator created for you.'}</p>
 
         {error && <div className="login-error" role="alert"><AlertTriangle size={16} /> {error}</div>}

@@ -23,13 +23,14 @@ use `npm run dev` in a second terminal (http://localhost:5173).
 
 ### Five-minute demo
 
-1. **Control Room**: press *Replay history*. The rule engine scores 12 readings and raises an alert.
+1. **Control Room**: press *Replay sample flood* (*Replay history* when the live feed is off). The rule
+   engine scores 12 readings and raises an alert.
 2. **Review alert & impact**: approve it, with a comment. Dispatch is simulated.
 3. **Village delivery**, **Connectivity** and **Audit** now show what was sent, how, and who approved it.
 4. Sign in as **Community Member**: the warning is there. Acknowledge it and submit a report.
 5. Sign in as **Village Authority**: verify that report, which adds it to the risk score.
 
-*Reset demo* restores the starting state.
+*Reset to live* (or *Reset demo*) clears the alert and brings the current river levels back.
 
 ## Roles
 
@@ -67,6 +68,25 @@ For roles without a village, drop `villages v` and use `null` for `village_id`.
 New > Blueprint and select this repository. It starts in demo mode; switch to real data with the environment
 variables above. An older static site on Render has no API behind it and should be replaced by this service.
 
+## Live river levels
+
+With `LIVE_FEED=true` the server fetches both stations every `LIVE_FEED_MINUTES` (20 by default, never under 5):
+
+| Data | Source | Used for |
+|---|---|---|
+| River level, and the warning, danger and highest levels | [Central Water Commission](https://ffs.india-water.gov.in/) (`016-UBDDIB` Nanglamoraghat, `DWRIS-06` Melli) | Risk score and alerts |
+| Rain and modelled river flow | [Open-Meteo](https://open-meteo.com/) | Shown for context only |
+
+- CWC has no documented public API. The feed reads the service behind its website, which can change without
+  notice. Ask CWC for permission before any operational use.
+- CWC reports a few times a day, so a level can be many hours old. The dashboard shows its age, and a level
+  older than 24 hours never raises an alert.
+- If a source fails, the last level stays on screen with a notice. Implausible levels are ignored.
+- The stored station limits are overwritten with CWC's.
+- A server that sleeps does not fetch. For round-the-clock alerts, use a host that stays awake, or have a
+  scheduler call `POST /api/live/refresh` with the `X-Sensor-Key` header.
+- Replay is refused when the feed runs on real data (`DEMO_MODE=false`), so an old flood cannot raise a real alert.
+
 ## Send a sensor reading
 
 Set `SENSOR_INGEST_KEY` on the server, then `POST /api/sensors/readings` with the header `X-Sensor-Key`.
@@ -93,7 +113,8 @@ GitHub Actions runs these tests, the frontend build and the Docker build on ever
 ## What is simulated
 
 - SMS, calls, sirens, LoRa and push are recorded as simulated deliveries. No provider is connected.
-- River data is a historical replay, not a live CWC feed.
+- Without the live feed, and during a replay, river levels are made-up sample data. The village figures are
+  illustrative too.
 - Time to impact uses village order, not a terrain or hydraulic model. Do not use it for real evacuations.
 - The Android relay app in `android/` works on its own and does not report back to the dashboard yet.
 - `server/src` is an earlier Node service for SACHET and Sentinel-1 ingestion. It is not deployed.

@@ -179,14 +179,15 @@ def _id(name: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"sentinel-x-demo/{name}"))
 
 
-# Illustrative values for the demo. They are not official CWC thresholds,
-# census figures or surveyed coordinates.
+# The warning, danger and highest levels are CWC's, read on 27 December 2026.
+# Everything else is illustrative: the readings are made up, and the village
+# figures are not census data or surveyed coordinates.
 DEMO_BASINS = [
     {
         "code": "DESANG",
         "name": "Desang",
-        "station": ("CWC_NANGLAMORAGHAT", "Nanglamoraghat", "Sivasagar", "Assam", 27.0, 94.7, 93.46, 94.46, 96.49),
-        "levels": [92.9, 93.0, 93.2, 93.4, 93.6, 93.9, 94.2, 94.6, 95.1, 95.6, 96.1, 96.55],
+        "station": ("CWC_NANGLAMORAGHAT", "Nanglamoraghat", "Sivasagar", "Assam", 27.0, 94.7, 93.46, 94.46, 96.6),
+        "levels": [92.9, 93.0, 93.2, 93.4, 93.6, 93.9, 94.2, 94.6, 95.1, 95.6, 96.1, 96.65],
         "villages": [
             ("JAPISAGIYA", "Japisagiya Gaon", 27.02, 94.68, 2845, 88, False, False),
             ("DEROI_HABI", "Desang Deroi Habi", 27.05, 94.64, 1204, 79, False, True),
@@ -196,8 +197,8 @@ DEMO_BASINS = [
     {
         "code": "TEESTA",
         "name": "Teesta",
-        "station": ("CWC_MELLI", "Melli", "Kalimpong", "West Bengal", 27.09, 88.45, 214.0, 215.0, 218.0),
-        "levels": [212.6, 212.8, 213.0, 213.3, 213.6, 213.9, 214.2, 214.5, 214.7, 214.9, 215.1, 215.3],
+        "station": ("CWC_MELLI", "Melli", "Kalimpong", "West Bengal", 27.09, 88.45, 226.0, 227.0, 228.0),
+        "levels": [224.6, 224.8, 225.0, 225.3, 225.6, 225.9, 226.2, 226.5, 226.7, 226.9, 227.1, 227.3],
         "villages": [
             ("MELLI_BAZAR", "Melli Bazar", 27.08, 88.45, 3100, 82, True, True),
             ("TEESTA_BAZAR", "Teesta Bazar", 27.05, 88.43, 2200, 76, False, True),

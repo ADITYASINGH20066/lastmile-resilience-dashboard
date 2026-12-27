@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.db.supabase import first_row, get_admin_client
+from app.services.readings import current_readings
 
 
 ALERT_THRESHOLD = 70.0
@@ -120,7 +121,8 @@ def _get_station(station_id: UUID | str) -> dict:
 
 def _get_previous_hydro_rows(
     station_id: UUID | str,
-    current_observed_at: str | None = None
+    current_observed_at: str | None = None,
+    data_mode: str | None = None,
 ) -> list[dict]:
     admin = get_admin_client()
 
@@ -133,6 +135,9 @@ def _get_previous_hydro_rows(
     # Only consider readings that happened before the current reading.
     if current_observed_at:
         query = query.lt("observed_at", current_observed_at)
+    # Never confirm a live level with a historical one.
+    if data_mode:
+        query = query.eq("data_mode", data_mode)
 
     rows = (
         query
@@ -228,7 +233,8 @@ def evaluate_hydro_reading(
 
     previous = _get_previous_hydro_rows(
     hydro_reading["station_id"],
-    hydro_reading.get("observed_at")
+    hydro_reading.get("observed_at"),
+    hydro_reading.get("data_mode"),
 )
     warning = _safe_float(station.get("warning_level_m"))
     persistence_score = 5.0 if warning is not None and len(previous) >= 2 and all(
@@ -332,17 +338,8 @@ def evaluate_sensor_reading(
 ) -> dict:
     admin = get_admin_client()
 
-    # Get the latest historical hydro reading for the station.
-    hydro_rows = (
-        admin.table("hydro_readings")
-        .select("*")
-        .eq("station_id", str(station_id))
-        .order("observed_at", desc=True)
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
+    # Get the latest hydro reading for the station.
+    hydro_rows = current_readings(str(station_id), 1)
 
     if not hydro_rows:
         # Create evaluation context only.
@@ -401,16 +398,7 @@ def evaluate_sensor_reading(
 def evaluate_community_report(report: dict) -> dict:
     station_id = report["station_id"]
     admin = get_admin_client()
-    hydro_rows = (
-        admin.table("hydro_readings")
-        .select("*")
-        .eq("station_id", str(station_id))
-        .order("observed_at", desc=True)
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
+    hydro_rows = current_readings(str(station_id), 1)
     hydro = hydro_rows[0] if hydro_rows else {
         "id": None,
         "station_id": str(station_id),

@@ -2,6 +2,7 @@ import os
 
 os.environ["DEMO_MODE"] = "true"
 os.environ["SENSOR_INGEST_KEY"] = "test-only-key"
+os.environ["LIVE_FEED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient

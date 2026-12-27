@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 
 from app.auth.dependencies import require_roles
 from app.db.supabase import get_admin_client
+from app.services.readings import latest_reading as current_reading
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -116,16 +117,7 @@ async def summary(user: dict = Depends(require_roles("admin"))):
             basin_active_alerts = sum(1 for alert in active_alerts if str(alert.get("event_id")) in event_ids)
 
             if station:
-                reading_rows = _safe_rows(
-                    "hydro_readings",
-                    admin.table("hydro_readings")
-                    .select("id,water_level_m,observed_at")
-                    .eq("station_id", str(station["id"]))
-                    .order("observed_at", desc=True)
-                    .limit(1),
-                    errors,
-                )
-                latest_reading = reading_rows[0] if reading_rows else None
+                latest_reading = current_reading(station["id"], "id,water_level_m,observed_at")
 
                 if latest_reading:
                     evaluation_rows = _safe_rows(

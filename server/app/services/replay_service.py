@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import UUID
 
 from app.db.supabase import first_row, get_admin_client
+from app.core.config import get_settings
 from app.services.impact_engine import build_impact_assessment
 from app.services.rule_engine import evaluate_hydro_reading
 
 
 async def replay_river(river_code: str, station_code: str | None, limit: int, delay_seconds: float) -> dict:
+    settings = get_settings()
+    if settings.live_feed and not settings.demo_mode:
+        raise ValueError("Replay is off while the live feed runs, so an old flood cannot raise a real alert")
     admin = get_admin_client()
 
     basin = first_row(
@@ -84,6 +89,10 @@ async def replay_river(river_code: str, station_code: str | None, limit: int, de
     )
     if not readings:
         raise ValueError("No historical readings available for this station")
+
+    admin.table("hydro_readings").update({"replayed_at": datetime.now(timezone.utc).isoformat()}).eq(
+        "station_id", station["id"]
+    ).eq("data_mode", "historical").execute()
 
     results = []
     first_alert = None
